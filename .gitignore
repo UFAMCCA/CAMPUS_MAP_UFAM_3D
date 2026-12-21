@@ -1,28 +1,9 @@
-# Dados geoespaciais (grandes demais para o Git)
-dados/*.tif
-dados/*.tiff
-dados/*.laz
-dados/*.las
-dados/*.copc.laz
-dados/*.vrt
-
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
+node_modules
+dist
 .env
-venv/
-.venv/
-
-# Docker volumes
-postgis_data/
-geoserver_data/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Editor
-.vscode/
-.idea/
-*.swp
+.env.local
+aeroview/.venv
+aeroview/dados/zoneamento*.json
+aeroview/dados/pedidos*.json
+aeroview/dados/fotos
+__pycache__

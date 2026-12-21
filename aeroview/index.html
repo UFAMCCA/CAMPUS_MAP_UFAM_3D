@@ -1,0 +1,438 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>AeroView</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/viewer.css?v=6">
+</head><body><div id="app">
+<aside id="sidebar" class="sidebar">
+  <div class="sidebar-header">
+    <div class="logo"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 2L2 7v6l8 5 8-5V7L10 2z" stroke="var(--accent)" stroke-width="1.4" fill="none"/><path d="M10 2v11M2 7l8 4 8-4" stroke="var(--accent)" stroke-width="1" opacity=".45"/></svg><span class="logo-text">Aero<em>View</em></span></div>
+    <button class="sidebar-toggle" id="sidebarToggle"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M8 2L3 6l5 4" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg></button>
+  </div>
+  <div class="tab-bar">
+    <button class="tab active" data-tab="layers">Camadas</button>
+    <button class="tab" data-tab="filter">Filtros</button>
+    <button class="tab" data-tab="analysis">Análise</button>
+    <button class="tab tab-zon" data-tab="zon">ZONEAMENTO_UFAM</button>
+    <button class="tab tab-ped" data-tab="ped">PODA_CORTE</button>
+  </div>
+  <div class="tab-panel active" id="panel-layers">
+    <div class="panel-section"><div class="section-header"><span class="section-label">Raster</span><button class="add-btn" id="addLayerBtn">+ Adicionar</button></div><div class="layer-group" id="raster-layers"></div></div>
+    <div class="panel-section"><div class="section-header"><span class="section-label">Nuvem de pontos</span></div><div class="layer-group" id="pointcloud-layers"><div class="empty-group">Adicione um .copc.laz</div></div></div>
+    <div class="panel-section"><div class="section-header"><span class="section-label">Vetores / Serviços</span></div><div class="layer-group" id="vector-layers"></div></div>
+    <div class="panel-section"><div class="section-header"><span class="section-label">Base</span></div><div class="layer-group" id="base-layers"></div></div>
+  </div>
+  <div class="tab-panel" id="panel-filter">
+    <div class="panel-section">
+      <div class="section-label" style="margin-bottom:14px">Filtrar camadas</div>
+      <div class="filter-field"><label>Camada alvo</label><select id="filterLayerSelect" class="styled-select"></select></div>
+      <div class="filter-field"><label>Data do voo</label><div class="date-range"><input type="date" id="dateFrom" value="2024-01-01" class="styled-input"><span>–</span><input type="date" id="dateTo" value="2025-12-31" class="styled-input"></div></div>
+      <div class="filter-field"><label>GSD máx. (cm/px)</label><div class="slider-row"><input type="range" id="gsdSlider" min="1" max="30" value="30" class="styled-range"><span id="gsdValue" class="range-val">30 cm</span></div></div>
+      <button class="btn-primary full" id="applyFilter">Aplicar filtro</button>
+      <button class="btn-ghost full" id="clearFilter">Limpar filtros</button>
+    </div>
+  </div>
+  <div class="tab-panel" id="panel-analysis">
+    <div class="panel-section">
+      <div class="section-label" style="margin-bottom:12px">Ferramentas</div>
+      <button class="tool-card" id="toolMeasure"><span class="tool-icon">📏</span><div><strong>Medir distância</strong><small>Dois cliques no mapa</small></div></button>
+      <button class="tool-card" id="toolArea"><span class="tool-icon">⬡</span><div><strong>Medir área</strong><small>Vértices + duplo clique p/ fechar</small></div></button>
+      <div id="areaResultBox" style="display:none;background:var(--accent-bg);border:1px solid var(--accent);border-radius:var(--r);padding:8px 12px;font-size:12px;margin-bottom:7px">
+        <span style="color:var(--text-muted)">Área: </span><strong id="areaResult" style="color:var(--accent);font-family:var(--font-mono)">—</strong>
+        <button onclick="document.getElementById('areaResultBox').style.display='none'" style="float:right;background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:14px">×</button>
+      </div>
+      <button class="tool-card" id="toolProfile"><span class="tool-icon">📉</span><div><strong>Perfil de elevação</strong><small>2 pontos — requer DEM ativo</small></div></button>
+      <button class="tool-card" id="toolExport"><span class="tool-icon">⬇</span><div><strong>Exportar recorte</strong><small>Requer TiTiler</small></div></button>
+    </div>
+    <div class="panel-section">
+      <div class="section-header"><span class="section-label">Marcação de pontos</span><span class="point-count-badge" id="pointCountBadge" style="display:none">0</span></div>
+      <button class="tool-card" id="toolAddPoint" style="margin-bottom:0"><span class="tool-icon" id="toolAddPointIcon">📍</span><div><strong id="toolAddPointLabel">Ativar marcação</strong><small>Clique no mapa para marcar</small></div></button>
+      <div id="pointList" style="margin-top:8px;display:none">
+        <div id="pointListItems" style="max-height:160px;overflow-y:auto;margin-bottom:8px"></div>
+        <div style="display:flex;gap:6px"><button class="btn-primary" id="btnExportKml" style="flex:1;font-size:12px;padding:6px">⬇ KML</button><button class="btn-ghost" id="btnExportGeoJSON" style="flex:1;font-size:12px;padding:6px">⬇ GeoJSON</button></div>
+        <button class="btn-ghost full" id="btnClearPoints" style="margin-top:6px;font-size:11px">🗑 Limpar todos</button>
+      </div>
+    </div>
+    <div class="panel-section" id="profileSection" style="display:none">
+      <div class="section-label" style="margin-bottom:6px">Perfil de elevação</div>
+      <div id="profileStatus" style="font-size:11px;color:var(--text-muted);margin-bottom:6px">Clique em "Perfil de elevação" para iniciar</div>
+      <canvas id="profileCanvas" style="width:100%;display:block;border-radius:4px;background:var(--bg3)"></canvas>
+      <button onclick="window._aeroviewStartProfile?.()" style="margin-top:6px;font-size:11px;padding:4px 10px;border-radius:4px;border:1px solid var(--accent);background:var(--accent-bg);color:var(--accent);cursor:pointer;width:100%">🔄 Novo perfil</button>
+    </div>
+  </div>
+  <div class="tab-panel" id="panel-zon">
+    <div class="zon-subnav">
+      <button class="zon-sub active" data-sub="cad">Cadastro</button><button class="zon-sub" data-sub="cal">Calendário</button><button class="zon-sub" data-sub="ind">Indicadores</button><button class="zon-sub" data-sub="cam">Camadas</button>
+    </div>
+    <div class="zon-subpanel active" id="zsub-cad">
+      <div class="panel-section">
+        <div class="section-header"><span class="section-label">Cadastrar no mapa</span><span class="zon-badge" id="zonSaveBadge">—</span></div>
+        <button class="tool-card" id="zonToolTree"><span class="tool-icon">🌳</span><div><strong>Nova árvore</strong><small>Clique na posição · espécie, dimensões, raízes, copa e fotos</small></div></button>
+        <button class="tool-card" id="zonToolBuilding"><span class="tool-icon">🏢</span><div><strong>Nova edificação / estrutura</strong><small>Polígono · distância mínima às árvores é calculada</small></div></button>
+        <button class="tool-card" id="zonToolObra"><span class="tool-icon">🚧</span><div><strong>Nova obra (polígono)</strong><small>Conflitos com rede, calçada, tubos, árvores + prioridade</small></div></button>
+        <button class="tool-card" id="zonToolZona"><span class="tool-icon">🗺</span><div><strong>Nova zona</strong><small>Polígono · suscetibilidade, incompatibilidades, diretrizes</small></div></button>
+        <button class="tool-card" id="zonSuggest"><span class="tool-icon">🔎</span><div><strong>Sugerir áreas suscetíveis</strong><small>Agrupa árvores em conflito/risco e propõe polígonos de zona</small></div></button>
+        <div class="form-field" style="margin:10px 0 6px"><label>Infraestrutura existente</label><select id="zonInfraTipo" class="styled-select"><option value="rede_eletrica">Rede elétrica</option><option value="tubulacao">Tubulação (drenagem / água / esgoto)</option><option value="calcada">Calçada / passeio</option><option value="estrutura">Estrutura (campo, quadra…)</option></select></div>
+        <button class="tool-card" id="zonToolInfra"><span class="tool-icon">⚡</span><div><strong>Desenhar infraestrutura</strong><small id="zonToolInfraHint">Linha — duplo clique conclui</small></div></button>
+        <div class="zan-small">Para editar ou ver a análise: clique no elemento no mapa (zonas: clique na borda tracejada) ou use a lista abaixo.</div>
+      </div>
+      <div class="panel-section">
+        <div class="section-header"><span class="section-label">Itens cadastrados</span><span class="zan-small" id="zonListCount">0</span></div>
+        <select id="zonListKind" class="styled-select" style="margin-bottom:6px"><option value="arvore">Árvores</option><option value="edificacao">Edificações</option><option value="obra">Obras</option><option value="zona">Zonas</option><option value="infra">Infraestrutura</option></select>
+        <input type="text" id="zonListSearch" class="styled-input" placeholder="Buscar (código, espécie, nome…)" style="margin-bottom:6px">
+        <div id="zonList" class="zon-list"></div>
+      </div>
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Dados</div>
+        <div style="display:flex;gap:6px;margin-bottom:6px"><button class="btn-primary" id="zonExportGeo" style="flex:1;font-size:12px;padding:6px">⬇ GeoJSON</button><button class="btn-ghost" id="zonExportCsv" style="flex:1;font-size:12px;padding:6px">⬇ Árvores CSV</button></div>
+        <div class="form-field"><label>Importar GeoJSON (WGS84) como</label><select id="zonImportKind" class="styled-select"><option value="arvore">Árvores</option><option value="edificacao">Edificações</option><option value="infra">Infraestrutura</option><option value="obra">Obras</option><option value="zona">Zonas</option></select></div>
+        <div id="zonImportInfraRow" style="display:none;gap:6px;margin-top:6px"><select id="zonImportInfraTipo" class="styled-select"><option value="rede_eletrica">Rede elétrica</option><option value="tubulacao">Tubulação</option><option value="calcada">Calçada</option></select><select id="zonImportInfraSub" class="styled-select"></select></div>
+        <input type="file" id="zonImportFile" accept=".geojson,.json" style="display:none">
+        <button class="btn-ghost full" id="zonImportBtn" style="margin-top:6px;font-size:12px">⬆ Escolher arquivo…</button>
+        <div class="zon-upd">
+          <div class="section-label" style="margin:12px 0 6px">Atualizar base (GPKG / DXF)</div>
+          <div class="zan-small">Envie os arquivos revisados (árvores <code>.gpkg</code> com atributos; redes e edificações <code>.dxf</code>). Os conflitos são recalculados e o que foi preenchido aqui (pavimentos, nomes, espécies…) é preservado. O nome do arquivo não importa; valem as camadas.</div>
+          <div class="form-field" style="margin:8px 0"><label>Se um atributo for diferente do que está aqui</label><select id="zonUpdPrefer" class="styled-select"><option value="interface">Manter o da interface (preenche só vazios)</option><option value="arquivo">Usar o do arquivo</option></select></div>
+          <input type="file" id="zonUpdFiles" multiple accept=".gpkg,.dxf" style="display:none">
+          <button class="btn-primary full" id="zonUpdSend" style="font-size:12px">⬆ Escolher arquivos e atualizar…</button>
+          <button class="btn-ghost full" id="zonUpdLocal" style="margin-top:2px;font-size:12px">↻ Recalcular com os arquivos já enviados</button>
+          <button class="btn-ghost full" id="zonReload" style="margin-top:4px;font-size:12px">⟳ Recarregar do disco e recalcular conflitos</button>
+          <div id="zonUpdStatus" class="zan-small" style="margin-top:4px"></div>
+          <div class="zan-small" style="margin-top:6px"><b>Em dados/vetores/:</b><div id="zonUpdList"></div></div>
+          <div id="zonUpdReport"></div>
+        </div>
+        <div class="zan-small" style="margin-top:10px">Dados de teste:</div>
+        <button class="btn-ghost full" id="zonDemo" style="margin-top:4px;font-size:12px">✨ Carregar exemplo fictício</button>
+        <button class="btn-ghost full" id="zonClearDemo" style="margin-top:4px;font-size:12px">Remover só os dados de exemplo</button>
+        <button class="btn-ghost full" id="zonClearAll" style="margin-top:4px;font-size:11px;color:var(--danger);border-color:var(--danger)">🗑 Apagar todos os cadastros</button>
+      </div>
+    </div>
+    <div class="zon-subpanel" id="zsub-cal">
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Calendário preventivo de poda / remoção</div>
+        <div style="display:flex;gap:6px;margin-bottom:8px"><select id="zonCalHorizon" class="styled-select"><option value="3">Próx. 3 meses</option><option value="6">Próx. 6 meses</option><option value="12" selected>Próx. 12 meses</option><option value="24">Próx. 24 meses</option><option value="60">Próx. 5 anos</option></select><select id="zonCalFilter" class="styled-select"><option value="">Todas as ações</option><option value="remocao">Remoção</option><option value="poda_seguranca">Poda de segurança</option><option value="poda_sanitaria">Poda sanitária</option><option value="manejo_raizes">Manejo de raízes</option><option value="poda_manutencao">Poda de manutenção</option><option value="inspecao">Inspeção</option></select></div>
+        <div id="zonCalSummary" style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:4px"></div>
+        <div id="zonCalBars" class="zon-bars"></div>
+        <div style="display:flex;gap:6px;margin:8px 0"><button class="btn-primary" id="zonCalCSV" style="flex:1;font-size:12px;padding:6px">⬇ CSV</button><button class="btn-ghost" id="zonCalICS" style="flex:1;font-size:12px;padding:6px">⬇ Agenda (.ics)</button></div>
+        <div class="zan-small" style="margin-bottom:6px">Podas de rotina são agendadas na estação menos chuvosa (jul–out) quando possível; remoções e riscos altos têm prazo fixo. Regras ajustáveis em Camadas → Regras.</div>
+        <div id="zonCalList" class="zon-list" style="max-height:none"></div>
+      </div>
+    </div>
+    <div class="zon-subpanel" id="zsub-ind">
+      <div class="panel-section"><div class="section-label" style="margin-bottom:8px">Indicadores gerados pelos cadastros</div><div id="zonStats"></div><button class="btn-primary full" id="zonReport" style="margin-top:12px;font-size:12px">📄 Gerar relatório (HTML para imprimir/enviar)</button></div>
+    </div>
+    <div class="zon-subpanel" id="zsub-cam">
+      <div class="panel-section"><div class="section-label" style="margin-bottom:8px">Fundo do mapa</div><label class="zan-small" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="zonBaseOn"> Mostrar mapa/imagem de fundo (desligado: só os vetores)</label></div>
+      <div class="panel-section"><div class="section-label" style="margin-bottom:8px">Camadas do zoneamento</div><div id="zonToggles"></div></div>
+      <div class="panel-section"><details class="zon-det"><summary class="section-label" style="cursor:pointer">Regras e parâmetros de análise</summary><div class="zan-small" style="margin:6px 0 10px">Valores iniciais de referência — ajuste conforme norma/parecer técnico do campus.</div><div class="modal-form" id="zonParams"></div></details></div>
+    </div>
+  </div>
+  <div class="tab-panel" id="panel-ped">
+    <div class="zon-subnav">
+      <button class="ped-sub active" data-sub="sol">1 Solicitar</button><button class="ped-sub" data-sub="pub">Pedidos</button><button class="ped-sub" data-sub="an">2 Análise</button><button class="ped-sub" data-sub="os">3 OS</button><button class="ped-sub" data-sub="cfg" title="Configurações">⚙</button>
+    </div>
+    <div class="ped-subpanel active" id="psub-sol">
+      <div class="panel-section">
+        <div class="section-header"><span class="section-label">Solicitante</span><span class="zon-badge" id="pedSaveBadge">—</span></div>
+        <div class="ped-grid">
+          <div class="form-field"><label>Nome completo *</label><input id="ps_nome" class="ped-in"></div>
+          <div class="form-field"><label>SIAPE *</label><input id="ps_siape" class="ped-in" inputmode="numeric"></div>
+          <div class="form-field"><label>Vínculo *</label><select id="ps_vinculo" class="styled-select"><option>Professor(a)</option><option>Técnico(a)-administrativo(a)</option><option>Gestor(a) de unidade</option><option>Outro</option></select></div>
+          <div class="form-field"><label>Unidade *</label><input id="ps_unidade" class="ped-in" list="pedUnidades" placeholder="Ex.: ICB, FT, IComp..."></div>
+          <div class="form-field"><label>E-mail institucional *</label><input id="ps_email" class="ped-in" type="email" placeholder="nome@ufam.edu.br"></div>
+          <div class="form-field"><label>Telefone / ramal</label><input id="ps_fone" class="ped-in"></div>
+        </div>
+        <small class="ped-muted">E-mail e telefone não aparecem na lista de pedidos.</small>
+        <datalist id="pedUnidades"></datalist>
+      </div>
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">O pedido</div>
+        <div class="ped-grid">
+          <div class="form-field"><label>Ação solicitada *</label><select id="pp_tipo" class="styled-select"><option>Poda</option><option>Corte (supressão)</option><option>Avaliação (não sei qual ação)</option></select></div>
+          <div class="form-field"><label>Urgência</label><select id="pp_urg" class="styled-select"><option>Normal</option><option>Urgente – risco iminente de queda</option></select></div>
+        </div>
+        <div class="form-field" style="margin-top:8px"><label>Motivos (marque todos que se aplicam)</label><div class="ped-checks" id="pp_motivos"></div></div>
+        <div class="form-field" style="margin-top:8px"><label>Explique os motivos *</label><textarea id="pp_desc" class="ped-in" rows="4" placeholder="Descreva o que observou: galhos caindo, inclinação, rachaduras, raízes levantando o piso, histórico de quedas, circulação de pessoas..."></textarea></div>
+      </div>
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Edificações e rede elétrica</div>
+        <div class="ped-grid">
+          <div class="form-field"><label>Edificação mais próxima</label><select id="pr_ed" class="styled-select"></select></div>
+          <div class="form-field"><label>Galhos sobre ou encostando na edificação?</label><select id="pr_galhos" class="styled-select"></select></div>
+          <div class="form-field"><label>Raízes afetando a edificação?</label><select id="pr_raiz" class="styled-select"></select></div>
+          <div class="form-field"><label>Há fios elétricos perto da árvore?</label><select id="pr_rede" class="styled-select"></select></div>
+          <div class="form-field"><label>Galhos em relação aos fios</label><select id="pr_fios" class="styled-select"></select></div>
+        </div>
+        <div id="pr_alert" class="ped-alert" style="display:none"></div>
+      </div>
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Localização das árvores</div>
+        <div class="form-field"><label>Referência do local</label><input id="pp_local" class="ped-in" placeholder="Ex.: Setor Sul, estacionamento do bloco X da FT"></div>
+        <button class="tool-card" id="pedToolMark" style="margin-top:8px"><span class="tool-icon">📍</span><div><strong>Marcar árvores no mapa</strong><small>Clique sobre cada árvore. Se ela já estiver no cadastro, os dados são aproveitados. Arraste o pino para ajustar.</small></div></button>
+        <div id="pedTreeList"></div>
+      </div>
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:6px">Fotos *</div>
+        <small class="ped-muted">Árvore inteira, tronco/base e o problema (até 8). As imagens são reduzidas automaticamente.</small>
+        <input type="file" id="pp_fotos" accept="image/*" multiple style="margin-top:6px;font-size:12px">
+        <div class="ped-thumbs" id="pedFotoPrev"></div>
+      </div>
+      <div class="panel-section">
+        <label class="ped-inl"><input type="checkbox" id="pp_decl"> Declaro que as informações são verdadeiras e estou ciente de que o pedido, o parecer técnico e a ordem de serviço ficam registrados no painel de pedidos.</label>
+        <button class="btn-primary" id="pedSubmit" style="width:100%;margin-top:10px">Enviar pedido</button>
+      </div>
+    </div>
+    <div class="ped-subpanel" id="psub-pub">
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Todos os pedidos</div>
+        <div class="form-field"><label>Buscar</label><input id="pf_txt" class="ped-in" placeholder="Número, unidade, local, solicitante..."></div>
+        <div class="form-field" style="margin-top:6px"><label>Situação</label><select id="pf_st" class="styled-select"></select></div>
+        <div class="ped-legend" id="pedLegend"></div>
+        <div id="pedList" class="zon-list" style="max-height:none;margin-top:8px"></div>
+        <button class="btn-ghost" id="pedCriterios" style="width:100%;margin-top:10px">📖 Critérios de análise e decisão</button>
+      </div>
+    </div>
+    <div class="ped-subpanel" id="psub-an">
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Pedido para análise</div>
+        <select id="paSel" class="styled-select"></select>
+        <small class="ped-muted">A sugestão automática pode ser alterada pelo especialista, mediante justificativa.</small>
+      </div>
+      <div id="paWrap" style="display:none">
+        <div class="panel-section"><div class="section-label" style="margin-bottom:8px">Resumo</div><div id="paResumo"></div></div>
+        <div class="panel-section">
+          <div class="section-label" style="margin-bottom:8px">Responsável pela análise</div>
+          <div class="ped-grid">
+            <div class="form-field"><label>Nome *</label><input id="pa_nome" class="ped-in"></div>
+            <div class="form-field"><label>Cargo / função *</label><input id="pa_cargo" class="ped-in" placeholder="Ex.: Engenheiro(a) Florestal"></div>
+            <div class="form-field"><label>SIAPE</label><input id="pa_siape" class="ped-in"></div>
+            <div class="form-field"><label>Registro profissional</label><input id="pa_reg" class="ped-in" placeholder="CREA / CRBio"></div>
+            <div class="form-field"><label>Data da vistoria *</label><input id="pa_data" class="ped-in" type="date"></div>
+          </div>
+        </div>
+        <div id="paTrees"></div>
+        <div class="panel-section">
+          <div class="section-label" style="margin-bottom:8px">Conclusão e recomendações</div>
+          <button class="btn-ghost" id="paGen" style="margin-bottom:8px">↻ Gerar texto a partir dos critérios</button>
+          <div class="form-field"><label>Conclusão</label><textarea id="pa_conc" class="ped-in" rows="9"></textarea></div>
+          <div class="form-field" style="margin-top:8px"><label>Recomendações</label><textarea id="pa_rec" class="ped-in" rows="7"></textarea></div>
+          <button class="btn-primary" id="paSave" style="width:100%;margin-top:10px">Salvar análise e emitir parecer</button>
+          <div class="ped-row"><button class="btn-ghost" id="paView">Ver parecer</button><button class="btn-ghost" id="paCopy">Copiar texto (SEI)</button></div>
+          <button class="btn-ghost" id="paApply" style="width:100%;margin-top:6px">🌳 Atualizar o cadastro de árvores com estes dados</button>
+        </div>
+      </div>
+    </div>
+    <div class="ped-subpanel" id="psub-os">
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Pedido analisado</div>
+        <select id="poSel" class="styled-select"></select>
+        <small class="ped-muted">Aparecem pedidos com parecer que indica poda ou corte.</small>
+      </div>
+      <div id="poWrap" style="display:none">
+        <div class="panel-section"><div class="section-label" style="margin-bottom:8px">Serviços definidos no parecer</div><div id="poResumo"></div></div>
+        <div class="panel-section">
+          <div class="section-label" style="margin-bottom:8px">Ordem de serviço</div>
+          <div class="ped-grid">
+            <div class="form-field"><label>Processo SEI nº</label><input id="po_proc" class="ped-in" placeholder="23105.000000/2026-00"></div>
+            <div class="form-field"><label>Setor executante *</label><input id="po_setor" class="ped-in" list="pedSetores"></div>
+            <div class="form-field"><label>Contrato (terceirizada)</label><input id="po_contrato" class="ped-in"></div>
+            <div class="form-field"><label>Prioridade</label><select id="po_pri" class="styled-select"></select></div>
+            <div class="form-field"><label>Prazo de execução</label><input id="po_prazo" class="ped-in" type="date"></div>
+            <div class="form-field"><label>Emitida por *</label><input id="po_emissor" class="ped-in"></div>
+            <div class="form-field"><label>Cargo / função *</label><input id="po_cargo" class="ped-in" placeholder="Ex.: Prefeito(a) do Campus"></div>
+          </div>
+          <datalist id="pedSetores"><option>Divisão de Manutenção – PCU</option><option>Equipe de Jardinagem e Paisagismo – PCU</option><option>Empresa contratada de manutenção de áreas verdes</option></datalist>
+          <div class="section-label" style="margin:12px 0 6px">Equipamentos</div><div class="ped-checks" id="po_equip"></div>
+          <div class="section-label" style="margin:12px 0 6px">Medidas de segurança</div><div class="ped-checks" id="po_seg"></div>
+          <div class="form-field" style="margin-top:10px"><label>Destinação dos resíduos</label><select id="po_res" class="styled-select"></select></div>
+          <div class="form-field" style="margin-top:8px"><label>Observações para a equipe</label><textarea id="po_obs" class="ped-in" rows="3"></textarea></div>
+          <button class="btn-primary" id="poEmit" style="width:100%;margin-top:10px">Emitir / atualizar OS</button>
+          <button class="btn-ghost" id="poView" style="width:100%;margin-top:6px">Ver OS</button>
+        </div>
+        <div class="panel-section">
+          <div class="section-label" style="margin-bottom:8px">Texto do despacho para o SEI</div>
+          <textarea id="po_desp" class="ped-in ped-mono" rows="14"></textarea>
+          <div class="ped-row"><button class="btn-primary" id="poCopy">Copiar despacho</button><button class="btn-ghost" id="poRegen">↻ Regenerar</button></div>
+        </div>
+        <div class="panel-section">
+          <div class="section-label" style="margin-bottom:8px">Registro de execução</div>
+          <div class="form-field"><label>Data de conclusão</label><input id="px_data" class="ped-in" type="date"></div>
+          <div class="form-field" style="margin-top:6px"><label>Observações da execução</label><textarea id="px_obs" class="ped-in" rows="3"></textarea></div>
+          <button class="btn-primary" id="pxReg" style="width:100%;margin-top:10px">Registrar execução</button>
+        </div>
+      </div>
+    </div>
+    <div class="ped-subpanel" id="psub-cfg">
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Documentos</div>
+        <div class="form-field"><label>Setor exibido no cabeçalho do parecer e da OS</label><input id="pc_setor" class="ped-in"></div>
+        <div class="form-field" style="margin-top:8px"><label>Logo da PCU (PNG ou JPG)</label><input type="file" id="pc_logo" accept="image/*" style="font-size:12px"></div>
+        <img id="pc_logoPrev" alt="" style="height:54px;margin-top:6px;border:1px solid var(--border);border-radius:4px;padding:3px;background:#fff">
+        <button class="btn-ghost" id="pc_logoRm" style="margin-top:6px">Remover logo</button>
+      </div>
+      <div class="panel-section">
+        <div class="section-label" style="margin-bottom:8px">Dados</div>
+        <small class="ped-muted">Os pedidos ficam em <code>dados/pedidos.json</code> (e fotos em <code>dados/fotos/</code>). Faça backup dessa pasta.</small>
+        <button class="btn-ghost" id="pc_export" style="width:100%;margin-top:8px">⬇ Exportar backup (.json)</button>
+        <button class="btn-ghost" id="pc_import" style="width:100%;margin-top:4px">⬆ Importar backup…</button><input type="file" id="pc_importFile" accept=".json,application/json" style="display:none">
+        <button class="btn-ghost" id="pc_example" style="width:100%;margin-top:4px">Carregar pedido de exemplo</button>
+        <button class="btn-ghost" id="pc_clear" style="width:100%;margin-top:4px;color:var(--danger);border-color:var(--danger)">Apagar todos os pedidos</button>
+      </div>
+    </div>
+  </div>
+  <div class="info-box">
+    <div class="info-title">Ponto selecionado</div>
+    <div class="info-empty" id="infoEmpty">Clique no mapa para consultar</div>
+    <div class="info-rows" id="infoRows" style="display:none">
+      <div class="info-row"><span>Latitude</span><strong id="iLat">—</strong></div>
+      <div class="info-row"><span>Longitude</span><strong id="iLon">—</strong></div>
+      <div class="info-row"><span>Altitude</span><strong id="iAlt">—</strong></div>
+      <div class="info-row"><span>RGB</span><strong id="iRgb">—</strong></div>
+      <div class="info-row"><span>GSD</span><strong id="iGsd">—</strong></div>
+      <div class="info-row"><span>Data voo</span><strong id="iDate">—</strong></div>
+    </div>
+  </div>
+</aside>
+<main class="map-container">
+  <div id="map"></div>
+  <button id="sidebarReopen" class="sidebar-reopen" style="display:none"><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M5 2L10 7L5 12" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button>
+  <div class="map-topbar">
+    <div class="view-switcher"><button class="view-btn active" data-view="2d">2D</button><button class="view-btn" data-view="3d">3D</button><button class="view-btn" data-view="pc">Nuvem</button></div>
+    <div class="search-box"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><circle cx="5.5" cy="5.5" r="4" stroke="currentColor" stroke-width="1.2"/><path d="M9 9L12 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><input type="text" id="searchInput" placeholder="Buscar local ou lat, lon…"></div>
+  </div>
+  <div class="map-toolbar">
+    <button class="map-tool" id="btnZoomIn">+</button>
+    <button class="map-tool" id="btnZoomOut">−</button>
+    <div class="tool-sep"></div>
+    <button class="map-tool" id="btnResetView" title="Resetar vista inicial">
+      <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M6.5 1.5A5 5 0 1 0 11 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M11 2v4H7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="tool-sep"></div>
+    <button class="map-tool" id="btnSelect" title="Selecionar área"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><rect x="1.5" y="1.5" width="10" height="10" rx="1" stroke="currentColor" stroke-width="1.2" stroke-dasharray="3 2"/></svg></button>
+    <button class="map-tool" id="btnMeasure" title="Medir distância"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M2 11L11 2M4 9l1.5-1.5M7 6l1.5-1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+    <button class="map-tool" id="btnFullscreen" title="Tela cheia"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M1 4V1h3M9 1h3v3M12 9v3H9M4 12H1V9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+    <div class="tool-sep"></div>
+    <button class="map-tool" id="btnEmbed" title="Código de embed"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M3.5 3.5L1 6.5l2.5 3M9.5 3.5L12 6.5l-2.5 3M7.5 1.5l-2 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+  </div>
+  <div id="zonDrawBar" class="zon-drawbar" style="display:none"><span id="zonDrawText"></span><button class="btn-ghost" id="zonDrawUndo">↶ Desfazer</button><button class="btn-primary" id="zonDrawFinish">✔ Concluir</button><button class="btn-ghost" id="zonDrawCancel">✕ Cancelar</button></div>
+  <div class="status-bar"><div class="coords-display" id="coordsDisplay">— / —</div><div class="scale-info" id="scaleInfo">Zoom —</div><div class="status-right"><span class="status-dot warn"></span><span id="statusText">Carregando…</span></div></div>
+  <div class="map-popup" id="mapPopup" style="display:none">
+    <div class="popup-header"><span class="popup-title">Ponto consultado</span><button class="popup-close" id="popupClose">×</button></div>
+    <div class="popup-body" id="popupBody"></div>
+    <div class="popup-actions"><button class="popup-action" id="popupCopyCoords">Copiar coords</button><button class="popup-action accent" id="popupOpenInfo">Ver painel</button></div>
+  </div>
+  <div id="selectRect" class="select-rect" style="display:none"></div>
+  <div id="viewOverlay" class="view-overlay" style="display:none">
+    <div class="overlay-content">
+      <div class="overlay-icon"><svg width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M24 4L4 16v16l20 12 20-12V16L24 4z" stroke="var(--accent)" stroke-width="1.5" fill="none" opacity=".7"/><circle cx="24" cy="20" r="3" fill="var(--accent)" opacity=".9"/><circle cx="16" cy="28" r="2" fill="var(--accent)" opacity=".5"/><circle cx="32" cy="26" r="2.5" fill="var(--accent)" opacity=".6"/></svg></div>
+      <p id="overlayMsg"></p><code id="overlayCode"></code>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn-primary" id="overlayBack">← Voltar ao 2D</button><button class="btn-ghost" id="overlayDocs">Manter vista e fechar</button></div>
+    </div>
+  </div>
+</main>
+</div>
+
+<!-- MODAL ADICIONAR -->
+<div class="modal-backdrop" id="addLayerModal" style="display:none"><div class="modal" style="width:520px">
+  <div class="modal-header"><span>Adicionar camada</span><button class="modal-close" id="modalClose">×</button></div>
+  <div class="modal-body">
+    <div class="modal-tabs">
+      <button class="modal-tab active" data-mtype="cog">GeoTIFF / COG</button>
+      <button class="modal-tab" data-mtype="terrain">DEM Terreno 3D</button>
+      <button class="modal-tab" data-mtype="xyz">XYZ / WMS</button>
+      <button class="modal-tab" data-mtype="wfs">GeoJSON / WFS</button>
+      <button class="modal-tab" data-mtype="mapillary">Mapillary</button>
+    </div>
+    <div class="modal-form">
+      <div class="form-field"><label>Nome da camada *</label><input type="text" id="newLayerName" class="styled-input" placeholder="Ex: Ortofoto Ago/2024"></div>
+
+      <!-- COG -->
+      <div id="cogHelperSection">
+        <div style="background:var(--accent-bg);border:1px solid var(--accent);border-radius:var(--r);padding:10px 12px;margin-bottom:10px;font-size:11px">
+          <strong style="color:var(--accent)">✅ Sem Docker:</strong> rode <code>python server.py</code> — instala TiTiler automaticamente e converte .tif para COG.
+        </div>
+        <div id="corsWarning" style="display:none;background:#fff3cd;border:1px solid #ffc107;border-radius:var(--r);padding:8px 12px;margin-bottom:10px;font-size:11px;color:#856404">⚠️ Abrindo como <code>file://</code> — use <code>python server.py</code> e acesse <code>http://localhost:8079</code>.</div>
+        <div class="form-field"><label>Servidor TiTiler</label><select id="titilerServerSelect" class="styled-select"><option value="local">Local (server.py) — proxy /cog/*</option><option value="https://titiler.xyz">titiler.xyz (público)</option><option value="custom">Outro…</option></select><input type="text" id="titilerServerCustom" class="styled-input" placeholder="https://..." style="display:none;margin-top:6px"></div>
+        <div class="form-field"><label>URL do GeoTIFF</label><input type="text" id="cogFileUrl" class="styled-input" placeholder="http://localhost:8079/dados/arquivo_cog.tif"><small>Coloque o .tif em <code>dados/</code> e use <code>http://localhost:8079/dados/arquivo_cog.tif</code></small></div>
+        <div class="form-field"><label>Bandas</label><select id="cogBandsPreset" class="styled-select"><option value="1,2,3">RGB — 1,2,3</option><option value="1">Uma banda</option><option value="4,3,2">Falsa cor NIR</option><option value="custom">Personalizado…</option></select><input type="text" id="cogBandsCustom" class="styled-input" placeholder="1,2,3" style="display:none;margin-top:6px"></div>
+        <div class="form-field"><label>Rescale</label><select id="cogRescalePreset" class="styled-select"><option value="0,255">0–255</option><option value="0,65535">0–65535</option><option value="custom">Personalizado…</option></select><input type="text" id="cogRescaleCustom" class="styled-input" placeholder="min,max" style="display:none;margin-top:6px"></div>
+        <div class="form-field"><label style="display:flex;justify-content:space-between">URL de tiles gerada<button id="btnCopyTileUrl" style="font-size:10px;padding:1px 7px;border-radius:4px;border:1px solid var(--border2);background:none;color:var(--accent);cursor:pointer">Copiar</button></label><div id="generatedTileUrl" class="code-block" style="font-size:10px;max-height:60px;color:var(--text-muted);cursor:pointer">— configure acima —</div></div>
+      </div>
+
+      <!-- TERRAIN -->
+      <div id="terrainHelperSection" style="display:none">
+        <div style="background:#e8f4fd;border:1px solid #3b9ddd;border-radius:var(--r);padding:10px 12px;margin-bottom:12px;font-size:11px;line-height:1.7">
+          <strong style="color:#1a6fa8">🏔 DEM para Terreno 3D</strong><br>
+          <strong>Formato ideal:</strong> GeoTIFF COG, 1 banda, Float32, EPSG:4326, compressão Deflate<br>
+          <strong>No QGIS:</strong> Raster → Salvar como → GTiff → Float32 → 1 banda<br>
+          O server.py converte para COG automaticamente ao iniciar.
+        </div>
+        <div class="form-field"><label>URL do DEM (COG, 1 banda Float32)</label><input type="text" id="terrainFileUrl" class="styled-input" placeholder="http://localhost:8079/dados/dem_cog.tif"></div>
+        <div class="form-field"><label>Valor NoData do DEM</label><input type="text" id="terrainNodata" class="styled-input" placeholder="Ex: -32767 ou -9999 (veja no QGIS → Propriedades → Transparência)" value="-32767"><small>Pixels com esse valor serão ignorados no terreno 3D</small></div>
+        <div class="form-field"><label>Exagero vertical</label><div style="display:flex;align-items:center;gap:10px"><input type="range" id="terrainExaggeration" min="1" max="10" step="0.5" value="1.5" style="flex:1;height:4px;-webkit-appearance:none;background:var(--bg3);border-radius:2px;cursor:pointer"><span id="terrainExaggerationVal" style="font-family:var(--font-mono);font-size:12px;color:var(--accent);min-width:28px">1.5×</span></div></div>
+      </div>
+
+      <!-- MAPILLARY -->
+      <div id="mapillaryHelperSection" style="display:none">
+        <div style="background:#e8f9ee;border:1px solid #1AA260;border-radius:var(--r);padding:10px 12px;margin-bottom:12px;font-size:11px;line-height:1.7">
+          <strong style="color:#1AA260">📷 Mapillary — imagens 2025+</strong><br>
+          Pontos verdes = fotos capturadas a partir de jan/2025.<br>
+          <strong>Hover</strong> → preview da imagem &nbsp;|&nbsp; <strong>Clique</strong> → abre no Mapillary<br>
+          Token em: <a href="https://www.mapillary.com/developer/api-documentation" target="_blank" style="color:#1AA260">mapillary.com/developer</a>
+        </div>
+        <div class="form-field"><label>Access Token (opcional)</label><input type="text" id="mapillaryToken" class="styled-input" placeholder="MLY|..."></div>
+      </div>
+
+      <div class="form-field"><label>URL *</label><input type="text" id="newLayerUrl" class="styled-input" placeholder="URL de tiles, GeoJSON ou cole a URL gerada acima"></div>
+      <div class="form-field"><label>Tipo</label><select id="newLayerType" class="styled-select"><option value="ortho">Ortofoto (RGB)</option><option value="dem">MDT (visualização)</option><option value="dsm">MDS</option><option value="ndvi">NDVI</option><option value="vector">Vetor (GeoJSON)</option><option value="terrain">DEM Terreno 3D</option><option value="mapillary">Mapillary</option><option value="pointcloud">Nuvem de pontos</option></select></div>
+      <div class="form-field" id="fileUploadField" style="display:none"><label>Arquivo local (GeoJSON / KML)</label><div class="file-drop-zone" id="fileDropZone"><input type="file" id="newLayerFile" accept=".geojson,.json,.kml" style="display:none"><div class="file-drop-inner"><span class="file-drop-icon">📂</span><span id="fileDropLabel">Clique ou arraste um .geojson / .kml aqui</span></div></div></div>
+      <div class="form-field" id="crsField" style="display:none"><label>Sistema de coordenadas</label><select id="newLayerCrs" class="styled-select"><option value="auto">🔍 Detectar automaticamente</option><option value="EPSG:4326">EPSG:4326 — WGS84</option><option value="EPSG:4674">EPSG:4674 — SIRGAS 2000</option><option value="EPSG:31974">EPSG:31974 — SIRGAS UTM 20S</option><option value="EPSG:31975">EPSG:31975 — SIRGAS UTM 21S</option><option value="EPSG:31976">EPSG:31976 — SIRGAS UTM 22S</option><option value="EPSG:31977">EPSG:31977 — SIRGAS UTM 23S</option><option value="EPSG:32720">EPSG:32720 — WGS84 UTM 20S</option><option value="EPSG:32721">EPSG:32721 — WGS84 UTM 21S</option><option value="EPSG:32722">EPSG:32722 — WGS84 UTM 22S</option><option value="EPSG:32723">EPSG:32723 — WGS84 UTM 23S</option><option value="custom">✏️ Manual</option></select><input type="text" id="newLayerCrsCustom" class="styled-input" placeholder="EPSG:XXXX" style="display:none;margin-top:6px"></div>
+      <div class="form-field"><label>Cor (vetores)</label><div style="display:flex;gap:8px;align-items:center"><input type="color" id="newLayerColor" value="#1a7f5a" style="width:36px;height:32px;border:none;padding:2px;background:none;cursor:pointer"><span style="font-size:12px;color:var(--text-muted)">Cor da borda / preenchimento</span></div></div>
+      <div class="form-field"><label>Data do voo</label><input type="date" id="newLayerDate" class="styled-input"></div>
+      <div class="form-field"><label>GSD (cm/pixel)</label><input type="number" id="newLayerGsd" class="styled-input" placeholder="Ex: 3.8"></div>
+    </div>
+  </div>
+  <div class="modal-footer"><button class="btn-ghost" id="modalCancel">Cancelar</button><button class="btn-primary" id="modalConfirm">Adicionar</button></div>
+</div></div>
+
+<!-- MODAL EMBED -->
+<div class="modal-backdrop" id="embedModal" style="display:none"><div class="modal"><div class="modal-header"><span>Incorporar visualizador</span><button class="modal-close" id="embedModalClose">×</button></div><div class="modal-body"><div class="code-block" id="embedCode"></div><div style="display:flex;gap:16px;margin-top:14px"><div class="form-field" style="flex:1"><label>Largura</label><input type="text" id="embedW" value="100%" class="styled-input"></div><div class="form-field" style="flex:1"><label>Altura</label><input type="text" id="embedH" value="600px" class="styled-input"></div></div></div><div class="modal-footer"><button class="btn-primary" id="copyEmbedBtn">Copiar código</button></div></div></div>
+
+<!-- MODAL EDITAR PONTO -->
+<div class="modal-backdrop" id="pointEditModal" style="display:none"><div class="modal" style="width:360px"><div class="modal-header"><span>Editar ponto</span><button class="modal-close" id="pointEditClose">×</button></div><div class="modal-body"><div class="modal-form"><div class="form-field"><label>Nome</label><input type="text" id="pointEditName" class="styled-input"></div><div class="form-field"><label>Descrição</label><textarea id="pointEditDesc" class="styled-input" rows="3" style="resize:vertical;font-family:var(--font)"></textarea></div><div class="form-field"><label>Lat / Lon</label><div style="display:flex;gap:6px"><input type="number" id="pointEditLat" class="styled-input" placeholder="Lat" step="0.000001" style="flex:1"><input type="number" id="pointEditLon" class="styled-input" placeholder="Lon" step="0.000001" style="flex:1"></div></div></div></div><div class="modal-footer"><button class="btn-ghost" id="pointEditDelete" style="margin-right:auto;color:var(--danger);border-color:var(--danger)">🗑 Remover</button><button class="btn-ghost" id="pointEditCancel">Cancelar</button><button class="btn-primary" id="pointEditSave">Salvar</button></div></div></div>
+
+<!-- MODAL ZONEAMENTO -->
+<div class="modal-backdrop" id="zonModal" style="display:none"><div class="modal zon-modal">
+  <div class="modal-header"><span id="zonModalTitle"></span><button class="modal-close" id="zonModalClose">×</button></div>
+  <div class="modal-body" id="zonModalBody"></div>
+  <div class="modal-footer"><button class="btn-ghost" id="zonDelete" style="margin-right:auto;color:var(--danger);border-color:var(--danger)">🗑 Excluir</button><button class="btn-ghost" id="zonRedraw">✏️ Redesenhar</button><button class="btn-ghost" id="zonCancel">Cancelar</button><button class="btn-primary" id="zonSave">Salvar</button></div>
+</div></div>
+
+<div class="modal-backdrop" id="pedModal" style="display:none"><div class="modal ped-modal">
+  <div class="modal-header"><span id="pedModalTitle"></span><span class="ped-mact" id="pedModalActs"></span><button class="modal-close" id="pedModalClose">×</button></div>
+  <div class="modal-body" id="pedModalBody"></div>
+</div></div>
+<div id="pedPrint"></div>
+<div class="toast" id="toast"></div>
+<script src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js"></script>
+<script src="js/config.js?v=6"></script>
+<script src="js/layers.js?v=6"></script>
+<script src="js/points.js?v=6"></script>
+<script src="js/zoneamento-core.js?v=6"></script>
+<script src="js/zoneamento.js?v=6"></script>
+<script src="js/pedidos-core.js?v=6"></script>
+<script src="js/pedidos.js?v=6"></script>
+<script src="js/ui.js?v=6"></script>
+<script src="js/viewer.js?v=6"></script>
+<script>
+/* Integração com o Campus Map: ?tab=layers|filter|analysis|zon|ped abre a aba pedida; ?embed=1 = dentro do iframe. */
+(function(){var q=new URLSearchParams(location.search),t=q.get('tab');
+ if(q.get('embed')) document.documentElement.classList.add('embed');
+ if(!t||!/^[a-z]+$/.test(t)) return;
+ var n=0,iv=setInterval(function(){var b=document.querySelector('.tab[data-tab="'+t+'"]');
+  if(b&&window.AeroMap&&(t!=='ped'||window.PedUI&&window.AeroMap.getLayer&&window.AeroMap.getLayer('zon-ped-circle'))&&(t!=='zon'||window.ZonUI)){clearInterval(iv);b.click();}
+  else if(++n>150) clearInterval(iv);},200);})();
+</script>
+</body></html>

@@ -1,3 +1,0 @@
-# Coloque seus arquivos COG (.tif) e COPC (.copc.laz) aqui.
-# Esta pasta é montada no TiTiler e no servidor COPC via Docker.
-# Os arquivos de dados não são versionados (ver .gitignore).

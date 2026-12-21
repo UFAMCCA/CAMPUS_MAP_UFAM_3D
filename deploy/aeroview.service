@@ -1,0 +1,13 @@
+# /etc/systemd/system/aeroview.service   (sudo systemctl enable --now aeroview)
+[Unit]
+Description=AeroView
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/campus-map/aeroview
+ExecStart=/usr/bin/python3 server.py
+Restart=on-failure
+User=www-data
+
+[Install]
+WantedBy=multi-user.target
