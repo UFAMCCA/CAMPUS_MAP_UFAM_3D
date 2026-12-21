@@ -1,0 +1,18 @@
+# Exemplo para VPS (Caddy gera o HTTPS sozinho).
+# Substitua pelos seus domínios. aeroview.server.py roda em 127.0.0.1:8079 (AEROVIEW_HOST padrão).
+campus.seudominio.com {
+	root * /var/www/campus-map/dist
+	try_files {path} /index.html
+	file_server
+}
+
+aeroview.seudominio.com {
+	# Permite que o site do campus incorpore o AeroView em iframe e ninguém mais.
+	header Content-Security-Policy "frame-ancestors 'self' https://campus.seudominio.com"
+	# Proteção mínima: o servidor grava arquivos e não tem login próprio.
+	basicauth /* {
+		# gere com: caddy hash-password
+		usuario JDJhJDE0JE...HASH...
+	}
+	reverse_proxy 127.0.0.1:8079
+}

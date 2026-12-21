@@ -1,0 +1,14 @@
+dados/*.tif
+dados/*.tiff
+dados/*.laz
+dados/*.las
+dados/fotos/
+dados/zoneamento*.json
+__pycache__/
+*.py[cod]
+.env
+venv/
+.venv/
+.DS_Store
+Thumbs.db
+dados/pedidos*.json
