@@ -28,8 +28,8 @@ npm run dev                            # http://localhost:8080
 ## Publicar em VPS
 1. `npm run build` com `VITE_AEROVIEW_URL=https://aeroview.seudominio.com` → pasta `dist/` servida como site estático.
 2. `aeroview/server.py` como serviço (`deploy/aeroview.service`), atrás de proxy HTTPS (`deploy/Caddyfile`).
-3. **Segurança:** o servidor do AeroView grava arquivos (`dados/`) e não tem login. Em produção deixe-o em `127.0.0.1` atrás do proxy com senha (basicauth do exemplo) e limite o `frame-ancestors` ao seu site.
+3. **Segurança:** o AeroView agora tem login de administrador próprio. Defina `AEROVIEW_ADMIN_PASSWORD` (ver `deploy/aeroview.service`), deixe-o em `127.0.0.1` atrás do proxy HTTPS e limite o `frame-ancestors` ao seu site. O administrador entra direto no endereço do AeroView (aba ADMIN) para publicar imagens, DEM e vetores; o iframe do site serve aos visitantes. Detalhes em `aeroview/README.md`, seção "Produção".
 
 ## Observações
 - A imagem de fundo da home é `public/images/cmufam.png` (copie-a do projeto Lovable; sem ela aparece um degradê verde).
-- Os tokens do Mapbox e do Mapillary **não ficam no código**: coloque `VITE_MAPBOX_TOKEN` e `VITE_MAPILLARY_TOKEN` no `.env` (veja `.env.example`) e defina-os também no build/hospedagem. Sem eles os mapas de rua não carregam.
+- Os tokens públicos do Mapbox e do Mapillary estão no código original (`MapboxMap.jsx`, `MapillaryViewer.jsx`, `StreetViewPage.jsx`); considere restringi-los por domínio nos painéis dos serviços.

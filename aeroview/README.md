@@ -118,3 +118,40 @@ Fluxo em 3 etapas, integrado ao mapa e ao cadastro do ZONEAMENTO_UFAM:
 Dados em `dados/pedidos.json` (backup `pedidos.bak.json`); também há cópia no navegador. Em ⚙ há exportar/importar JSON, logo e setor do cabeçalho dos documentos, e um pedido de exemplo.
 Os endpoints `GET/PUT /api/pedidos` não têm autenticação: só exponha o servidor na rede local de forma consciente.
 Testes: `node tests/pedidos.test.js`.
+
+## Vetores atuais (shapefiles) — dezembro/2026
+
+A base de vetores foi substituída pela versão em shapefile (`dados/vetores/`). Edificações, tubulações e demais vetores antigos foram removidos; **as árvores foram mantidas**.
+
+| Arquivo | O que é | Como entra no ZONEAMENTO_UFAM |
+|---|---|---|
+| `POSTES.shp` (62 pontos) | postes do linhão de energia | pontos (tipo `poste`) + linha "Linhão de energia (poste a poste)" (rede aérea) |
+| `POSTES_3_ATRASXILOTECA.shp` (12) | postes do ramal atrás da Xiloteca | idem, como ramal |
+| `BUFFER_1/2.shp`, `BUFFER_ATRAS_XILOTECA.shp` | faixa de segurança (4 m de cada lado) | polígonos (tipo `faixa_rede`), exibição |
+| `REDE_ELETRICA_IMPLANTACAO.shp` | projeto de implantação da rede (CAD convertido) | só as camadas `5-ALIMENTADOR_PRIM*` (média tensão), `7-ALIMENTADOR_SECUND*` e `RAMAL` (baixa tensão); topografia, edificações, canteiros etc. são ignorados |
+
+`POSTES_1` e `POSTES_2` são fatias de `POSTES` e não são lidos. O `REDE_ELETRICA_IMPLANTACAO.shp` em `dados/vetores/` é uma versão enxuta (só as camadas de rede, 908 feições) do arquivo original de 39 MB.
+
+Atualizar pela interface: ZONEAMENTO_UFAM → Cadastro → *Atualizar base*, enviar `.shp` + `.dbf` + `.shx` + `.prj` (+ `.cpg`) e marcar **Substituir os vetores anteriores** (mantém árvores e o que foi cadastrado na interface). Pela linha de comando:
+`python scripts/importar_vetores.py dados/vetores --saida dados/zoneamento.json --substituir`
+
+Observações: a ordem dos postes é inferida pela proximidade quando a numeração do arquivo não segue o terreno (59–62 ficam antes do 1); a rede do projeto de implantação é tratada como **aérea**; o shapefile não traz edificações nem rede sanitária, então esses indicadores ficam em zero até serem enviados.
+Testes: `python tests/shapes.test.py`.
+
+## Produção: atualizar imagens, DEM e vetores pelo site
+
+**Como funciona.** Quem visita só lê o mapa e envia pedidos de poda/corte. O administrador (uma única senha) entra na aba **ADMIN** e publica:
+
+- **Imagens (ortomosaico) e DEM**: envio de `.tif` de centenas de MB a vários GB, em partes de 16 MB, com retomada se a conexão cair (escolha o mesmo arquivo de novo). O servidor converte para COG sozinho e a camada aparece para todos. Cada envio cria uma **versão** com data e observação; dá para voltar a uma versão anterior ou excluir as antigas.
+- **Arquivo grande demais para o navegador**: envie por SFTP/scp para `dados/entrada/` e use "Registrar" na aba ADMIN.
+- **Vetores**: ZONEAMENTO_UFAM → "Atualizar base" (como antes). Cada atualização guarda uma cópia em `dados/historico/` e a aba ADMIN permite restaurar.
+
+**Ativar (no servidor):**
+
+1. Defina a senha: `AEROVIEW_ADMIN_PASSWORD=...` (ver `deploy/aeroview.service`). **Sem senha, o servidor funciona em "modo local aberto" (todos são administradores)**; ao ouvir fora de 127.0.0.1 ele avisa no terminal.
+2. Rode atrás de HTTPS (Caddy, `deploy/Caddyfile`). O cookie de login só é marcado `Secure` quando o proxy envia `X-Forwarded-Proto: https` (o Caddy envia).
+3. Faça login **direto no endereço do AeroView** (ex.: `https://aeroview.seudominio.com`). Dentro do iframe do site do campus o login não funciona (cookie de outro site); o iframe serve só para visitantes.
+4. Espaço em disco: reserve ~3× o tamanho do arquivo durante a conversão. Faça backup de `dados/` (pedidos, zoneamento, catálogo, camadas, histórico).
+5. O TiTiler agora escuta só em `127.0.0.1`; todo acesso passa pelo AeroView.
+
+**Segurança:** visitantes não leem `pedidos.json`, `zoneamento.json` nem o histórico (403); só fotos e camadas publicadas. Pedidos públicos não expõem SIAPE, e-mail nem telefone. Há limite de tentativas de login (6 em 5 min por IP), de pedidos (12/h) e de fotos (80/h).

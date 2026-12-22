@@ -54,3 +54,6 @@ Copie a pasta `dados/` (contém `zoneamento.json` e as fotos).
 ## Aba PODA_CORTE
 
 Clique em **PODA_CORTE**. Para experimentar: ⚙ → "Carregar pedido de exemplo", depois **2 Análise** → escolha o pedido → preencha nome/cargo do responsável → **Salvar análise** (abre o parecer) → **3 OS** → **Emitir OS**. Tudo fica salvo em `dados/pedidos.json`.
+
+## Vetores (shapefiles)
+Os vetores atuais estão em `dados/vetores/` e já estão carregados em `dados/zoneamento.json`. Para trocar por uma versão nova: aba ZONEAMENTO_UFAM → Cadastro → *Atualizar base* → escolha `.shp`, `.dbf`, `.shx`, `.prj` → marque "Substituir os vetores anteriores" → confirme.

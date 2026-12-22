@@ -12,3 +12,10 @@ venv/
 .DS_Store
 Thumbs.db
 dados/pedidos*.json
+dados/camadas/
+dados/entrada/
+dados/.uploads/
+dados/historico/
+dados/catalogo.json
+dados/.segredo
+dados/pedidos.bak.json

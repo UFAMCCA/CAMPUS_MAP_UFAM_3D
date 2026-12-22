@@ -234,6 +234,137 @@ def ler_dxf(path, mapa, tr, rel):
     return out
 
 
+# ───────────── shapefiles (.shp) — leitor próprio, só biblioteca padrão ─────────────
+# Nomes de camada do CAD "REDE_ELETRICA_IMPLANTACAO" que representam rede (o restante — topografia, edificações,
+# canteiros, grade… — é desenho de projeto e é ignorado). Prefixo normalizado -> (tipo, subtipo, nome, tensão)
+SHP_REDE = [
+    ('5-ALIMENTADOR_PRIM', ('rede_eletrica', 'aerea', 'Alimentador primário (projeto de implantação)', 'media')),
+    ('7-ALIMENTADOR_SECUND', ('rede_eletrica', 'aerea', 'Alimentador secundário (projeto de implantação)', 'baixa')),
+    ('RAMAL', ('rede_eletrica', 'aerea', 'Ramal de ligação (projeto de implantação)', 'baixa')),
+]
+
+
+def _dbf(path):
+    raw = path.read_bytes(); n, hl, rl = struct.unpack('<IHH', raw[4:12]); campos = []; o = 32
+    while o < hl - 1 and raw[o] != 0x0D:
+        campos.append((raw[o:o + 11].split(b'\0')[0].decode('ascii', 'replace'), chr(raw[o + 11]), raw[o + 16])); o += 32
+    cpg = path.with_suffix('.cpg'); enc = cpg.read_text(errors='replace').strip() if cpg.exists() else ''
+    recs = []
+    for i in range(n):
+        b = raw[hl + i * rl: hl + (i + 1) * rl]
+        if not b: break
+        pos = 1; r = {}
+        for nome, tp, ln in campos:
+            v = b[pos:pos + ln]; pos += ln
+            for e in (enc or 'utf-8', 'cp1252'):
+                try: t = v.decode(e).strip(); break
+                except Exception: t = v.decode('latin-1').strip()
+            r[nome] = (None if t == '' else (float(t) if tp in 'NF' and re.fullmatch(r'-?\d+(\.\d+)?', t) and ('.' in t) else int(float(t)) if tp in 'NF' and re.fullmatch(r'-?\d+(\.\d+)?', t) else t))
+        recs.append(r)
+    return recs
+
+
+def ler_shp(path):
+    """Devolve (lista de (partes, atributos), geograficas). partes = [[(x, y), ...], ...] (pontos = 1 parte de 1 vértice)."""
+    path = Path(path); raw = path.read_bytes(); atr = _dbf(path.with_suffix('.dbf')) if path.with_suffix('.dbf').exists() else []
+    prj = path.with_suffix('.prj').read_text(errors='replace') if path.with_suffix('.prj').exists() else ''
+    geografico = 'PROJCS' not in prj.upper() and 'GEOGCS' in prj.upper(); out = []; o = 100; i = 0
+    while o + 8 <= len(raw):
+        ln = struct.unpack('>i', raw[o + 4:o + 8])[0] * 2; b = raw[o + 8:o + 8 + ln]; o += 8 + ln
+        tp = struct.unpack('<i', b[:4])[0]; partes = []
+        if tp in (1, 11, 21): partes = [[struct.unpack('<2d', b[4:20])]]
+        elif tp in (8, 18, 28):
+            n = struct.unpack('<i', b[36:40])[0]; partes = [[struct.unpack('<2d', b[40 + 16 * k:56 + 16 * k])] for k in range(n)]
+        elif tp in (3, 13, 23, 5, 15, 25):
+            nparts, npts = struct.unpack('<2i', b[36:44]); idx = list(struct.unpack('<%di' % nparts, b[44:44 + 4 * nparts])) + [npts]; base = 44 + 4 * nparts
+            pts = [struct.unpack('<2d', b[base + 16 * k:base + 16 * k + 16]) for k in range(npts)]
+            partes = [pts[idx[k]:idx[k + 1]] for k in range(nparts)]
+        out.append((partes, atr[i] if i < len(atr) else {}, tp)); i += 1
+    return out, geografico
+
+
+SALTO_POSTE_MAX = 400.0              # m — vão maior que isso entre postes consecutivos indica ordem de id fora da sequência do terreno
+
+
+def encadear(pts, utm):
+    """Ordena pontos em uma cadeia: vizinho mais próximo a partir de cada ponto; fica a de menor comprimento total."""
+    xy = [utm(*p[0]) for p in pts]; melhor = None
+    for i0 in range(len(pts)):
+        rest = set(range(len(pts))) - {i0}; cad = [i0]; tot = 0.0
+        while rest:
+            j = min(rest, key=lambda k: math.dist(xy[cad[-1]], xy[k])); tot += math.dist(xy[cad[-1]], xy[j]); cad.append(j); rest.discard(j)
+        if melhor is None or tot < melhor[0]: melhor = (tot, cad)
+    return [pts[i] for i in melhor[1]]
+
+
+def rotulo_trecho(t):
+    return 'atrás da Xiloteca' if re.search(r'ATRAS_?XILOTECA', t, re.I) else re.sub(r'^\d+$', lambda m: m.group(0), t.replace('_', ' ').title())
+
+
+def ler_shapes(pasta, tr, rel):
+    """Postes, faixas de segurança (buffers) e rede do projeto de implantação. Devolve features em lon/lat."""
+    arqs = {f.stem.upper(): f for f in sorted(Path(pasta).rglob('*.shp'))}
+    para_utm = Transformer.from_crs(4326, CRS_DXF, always_xy=True)
+    feats = []
+    for nome, f in arqs.items():
+        # POSTES_1 / POSTES_2 são fatias de POSTES (os mesmos postes): usa só o arquivo completo
+        m = re.fullmatch(r'(.+)_\d+', nome)
+        if m and nome.startswith('POSTES') and m.group(1) in arqs:
+            rel['avisos'].append(f'{f.name}: ignorado (já contido em {arqs[m.group(1)].name})'); continue
+        try: regs, geo = ler_shp(f)
+        except Exception as e: rel['avisos'].append(f'{f.name}: não foi possível ler ({e})'); continue
+        st = rel['shp'].setdefault(f.name, {'lidas': len(regs), 'aceitas': 0, 'descartadas': 0})
+        utm = (lambda x, y: para_utm.transform(x, y)) if geo else (lambda x, y: (x, y))     # -> UTM 20S (metros)
+        ll = (lambda x, y: [round(x, 8), round(y, 8)]) if geo else (lambda x, y: [round(v, 8) for v in tr.transform(x, y)])
+        comp_m = lambda pl: sum(math.dist(utm(*p), utm(*q)) for p, q in zip(pl, pl[1:]))
+        if nome.startswith('POSTES'):
+            pts = [(r[0][0][0], r[1]) for r in regs if r[0] and r[0][0] and dentro(utm(*r[0][0][0]))]
+            st['aceitas'] = len(pts); st['descartadas'] = len(regs) - len(pts)
+            principal = nome == 'POSTES'; trecho = '' if principal else ' – ' + rotulo_trecho(nome.split('_', 2)[-1] if '_' in nome else nome)
+            idnum = lambda a: a['id'] if isinstance(a.get('id'), int) else None     # ids corrompidos (ex.: '****') viram None
+            numerar = principal and all(idnum(a) is not None for _, a in pts) and len({idnum(a) for _, a in pts}) == len(pts)
+            ordem = sorted(pts, key=lambda t: idnum(t[1])) if numerar else pts       # ordem da linha: pelo id; senão, ordem do arquivo
+            if len(ordem) > 2:
+                comp_ord = lambda o: sum(math.dist(utm(*p[0]), utm(*q[0])) for p, q in zip(o, o[1:]))
+                salto = max(math.dist(utm(*p[0]), utm(*q[0])) for p, q in zip(ordem, ordem[1:])) > SALTO_POSTE_MAX
+                enc = encadear(ordem, utm)
+                # ids ausentes/corrompidos: se a ordem do arquivo for claramente mais longa que a cadeia por proximidade, usa a cadeia
+                if salto or (not numerar and comp_ord(enc) < 0.85 * comp_ord(ordem)):
+                    ordem = enc; rel['avisos'].append(f'{f.name}: sequência dos postes inferida por proximidade (a numeração do arquivo não segue o terreno) — confira o traçado da linha')
+            for k, ((x, y), a) in enumerate(ordem):
+                num = idnum(a) if numerar else k + 1
+                feats.append({'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': ll(x, y)},
+                              'properties': {'tipo': 'poste', 'subtipo': 'poste', 'nome': f'Poste {num}{trecho}', 'numero': num, 'camada_shp': f.stem, 'fonte': f.name}})
+            if len(ordem) >= 2:
+                lin = [p for p, _ in ordem]
+                rotulo = 'Linhão de energia (poste a poste)' if principal else 'Ramal ' + rotulo_trecho(nome.split('_', 2)[-1]) + ' (poste a poste)'
+                feats.append({'type': 'Feature', 'geometry': {'type': 'LineString', 'coordinates': [ll(x, y) for x, y in lin]},
+                              'properties': {'tipo': 'rede_eletrica', 'subtipo': 'aerea', 'tensao': 'alta', 'nome': rotulo, 'camada_shp': f.stem, 'fonte': f.name, 'comprimento_m': round(comp_m(lin), 1)}})
+        elif nome.startswith('BUFFER'):
+            for partes, a, tp in regs:
+                if tp not in (5, 15, 25): continue
+                aneis = [[ll(x, y) for x, y in r] for r in partes if len(r) >= 4]
+                if not aneis: continue
+                d = a.get('BUFF_DIST'); trecho = rotulo_trecho(nome.split('_', 1)[1])
+                feats.append({'type': 'Feature', 'geometry': {'type': 'Polygon', 'coordinates': aneis},
+                              'properties': {'tipo': 'faixa_rede', 'subtipo': 'faixa', 'nome': 'Faixa de segurança da rede' + (f' ({d:g} m de cada lado)' if isinstance(d, (int, float)) else '') + f' – trecho {trecho}', 'camada_shp': f.stem, 'fonte': f.name}})
+                st['aceitas'] += 1
+        elif nome.startswith('REDE_ELETRICA'):
+            grupos = collections.defaultdict(list)
+            for partes, a, tp in regs:
+                ly = (a.get('Layer') or '').upper(); alvo = next((v for k, v in SHP_REDE if ly.startswith(k)), None)
+                if tp not in (3, 13, 23) or alvo is None or (a.get('Entity') or '').lower() == 'insert': st['descartadas'] += 1; continue
+                for pl in partes:
+                    if len(pl) >= 2 and all(dentro(utm(*p)) for p in pl) and comp_m(pl) <= SEGMENTO_MAX: grupos[ly].append((pl, alvo)); st['aceitas'] += 1
+                    else: st['descartadas'] += 1
+            for ly, itens in grupos.items():
+                tipo, sub, nm, tensao = itens[0][1]; pls = [pl for pl, _ in itens]
+                feats.append({'type': 'Feature', 'geometry': {'type': 'MultiLineString', 'coordinates': [[ll(x, y) for x, y in pl] for pl in pls]},
+                              'properties': {'tipo': tipo, 'subtipo': sub, 'tensao': tensao, 'nome': nm, 'camada_shp': ly, 'fonte': f.name, 'comprimento_m': round(sum(comp_m(pl) for pl in pls), 1)}})
+        else: rel['avisos'].append(f'{f.name}: camada não reconhecida (ignorada)')
+    return feats
+
+
 def ler_edificacoes(path, tr, rel):
     """Devolve (primarias, reserva): polígonos em lon/lat + centroide UTM."""
     m = ezdxf.readfile(path).modelspace(); prim, res = [], []; rej = 0
@@ -341,17 +472,20 @@ def mesclar_edificacoes(velhas, novas, rel):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('pasta'); ap.add_argument('--saida', default='dados/zoneamento.json')
     ap.add_argument('--preferir', choices=['interface', 'arquivo'], default='interface'); ap.add_argument('--do-zero', action='store_true'); ap.add_argument('--json', action='store_true')
+    ap.add_argument('--substituir', action='store_true', help='descarta edificações e infraestrutura importadas antes (mantém árvores e o que foi cadastrado na interface)')
     a = ap.parse_args(); pasta = Path(a.pasta); saida = Path(a.saida)
     tr = Transformer.from_crs(CRS_DXF, 4326, always_xy=True)
-    rel = {'mapeadas': {}, 'ignoradas': [], 'invalidos': collections.Counter(), 'preenchidos': collections.Counter(), 'avisos': [], 'dxf': {}}
+    rel = {'mapeadas': {}, 'ignoradas': [], 'invalidos': collections.Counter(), 'preenchidos': collections.Counter(), 'avisos': [], 'dxf': {}, 'shp': {}}
     arv, infra, prim, res = [], [], [], []; achou = False
     for f in sorted(pasta.rglob('*.gpkg')): achou = True; arv += ler_arvores(f, tr, rel)
     for f in sorted(pasta.rglob('*.dxf')):
         achou = True
         p1, r1 = ler_edificacoes(f, tr, rel); prim += p1; res += r1
         infra += ler_dxf(f, {**REDE_ELETRICA, **SANITARIA, **ESTRUTURAS}, tr, rel)
+    shp = ler_shapes(pasta, tr, rel)
+    if shp: achou = True; infra += shp
     edif = combinar_edificacoes(prim, res, rel)
-    if not achou: print('Nenhum .gpkg/.dxf encontrado em', pasta, file=sys.stderr); sys.exit(2)
+    if not achou: print('Nenhum .gpkg/.dxf/.shp encontrado em', pasta, file=sys.stderr); sys.exit(2)
     antigo = {}
     if saida.exists() and not a.do_zero:
         try: antigo = json.loads(saida.read_text(encoding='utf-8'))
@@ -359,11 +493,14 @@ def main():
     g = lambda k: (antigo.get(k) or {}).get('features', [])
     arvores = mesclar_arvores(g('arvores'), arv, a.preferir, rel) if arv else g('arvores')
     if not arv: rel['arvores'] = {'novas': 0, 'atualizadas': 0, 'removidas': 0, 'do_arquivo': 0, 'cadastradas_na_interface': len(arvores)}
-    edificacoes = mesclar_edificacoes(g('edificacoes'), edif, rel) if edif else g('edificacoes')
+    if a.substituir:
+        rel['substituido'] = {'edificacoes_removidas': sum(1 for f in g('edificacoes') if f['properties'].get('fonte')), 'infra_removida': sum(1 for f in g('infra') if f['properties'].get('fonte'))}
+        edificacoes = [f for f in g('edificacoes') if not f['properties'].get('fonte')] if not edif else mesclar_edificacoes([f for f in g('edificacoes') if not f['properties'].get('fonte')], edif, rel)
+    else: edificacoes = mesclar_edificacoes(g('edificacoes'), edif, rel) if edif else g('edificacoes')
     mantidas = [f for f in g('infra') if not f['properties'].get('fonte')]
     novo_id = proximo_id(mantidas, 'INF', 3)
     for f in infra: f['properties']['id'] = novo_id()
-    rel['infra'] = {'do_arquivo': len(infra), 'comprimento_m': round(sum(f['properties']['comprimento_m'] for f in infra)), 'cadastradas_na_interface': len(mantidas)}
+    rel['infra'] = {'do_arquivo': len(infra), 'comprimento_m': round(sum(f['properties'].get('comprimento_m', 0) for f in infra)), 'cadastradas_na_interface': len(mantidas)}
     fc = lambda l: {'type': 'FeatureCollection', 'features': l}
     doc = {'versao': 1, 'atualizado': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z', 'params': antigo.get('params') or {},
            'arvores': fc(arvores), 'infra': fc(mantidas + infra), 'edificacoes': fc(edificacoes), 'obras': fc(g('obras')), 'zonas': fc(g('zonas'))}

@@ -27,7 +27,9 @@ const PedUI = (() => {
 
   /* ───── persistência ───── */
   function payload() { return JSON.parse(JSON.stringify(db)); }
+  const isAdm = () => !window.AVAuth || window.AVAuth.admin;
   function save() {
+    if (!isAdm()) return;   // visitante: nada é gravado; pedidos novos vão por /api/pedidos/novo
     db.atualizado = new Date().toISOString(); dirty = true;
     try { localStorage.setItem(LS, JSON.stringify(db)); } catch (e) { /* cheio/indisponível */ }
     saveRemote();
@@ -41,14 +43,16 @@ const PedUI = (() => {
     } catch (e) { badge('só neste navegador (servidor indisponível)', 'err'); }
     finally { saving = false; if (again) { again = false; run(); } }
   }, 600);
-  async function saveNow() { try { const pl = payload(); const r = await fetch('/api/pedidos', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pl) }); if (r.ok) { lastStamp = pl.atualizado; dirty = false; } } catch (e) { /* ignorar */ } }
+  async function saveNow() { if (!isAdm()) return; try { const pl = payload(); const r = await fetch('/api/pedidos', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pl) }); if (r.ok) { lastStamp = pl.atualizado; dirty = false; } } catch (e) { /* ignorar */ } }
   async function load() {
     let srv = null, loc = null;
+    if (window.AVAuth) await window.AVAuth.ready;
     try { const r = await fetch('/api/pedidos', { cache: 'no-store' }); if (r.ok) srv = await r.json(); } catch (e) { /* sem servidor */ }
-    try { const s = localStorage.getItem(LS); if (s) loc = JSON.parse(s); } catch (e) { /* ignorar */ }
+    if (isAdm()) { try { const s = localStorage.getItem(LS); if (s) loc = JSON.parse(s); } catch (e) { /* ignorar */ } }
     let pick = srv; if (loc && (!srv || (loc.atualizado || '') > (srv.atualizado || ''))) pick = loc;
     if (pick && Array.isArray(pick.pedidos)) { db = Object.assign({ pedidos: [], seq: {}, config: {}, atualizado: '' }, pick); db.config = db.config || {}; db.seq = db.seq || {}; }
-    lastStamp = srv ? srv.atualizado || '' : ''; if (pick === loc && loc && (!srv || (loc.atualizado || '') > (srv.atualizado || ''))) saveRemote();
+    lastStamp = srv ? srv.atualizado || '' : ''; if (!isAdm()) { badge('pedidos do servidor ✓', 'ok'); return; }
+    if (pick === loc && loc && (!srv || (loc.atualizado || '') > (srv.atualizado || ''))) saveRemote();
     else badge(srv ? 'dados do disco ✓' : 'só neste navegador', srv ? 'ok' : 'err');
   }
 
@@ -57,6 +61,7 @@ const PedUI = (() => {
   const blobToDataURL = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
   async function storeFoto(blob) {
     try { const r = await fetch('/api/foto?id=PED', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob }); if (r.ok) { const j = await r.json(); if (j.url) return j.url; } } catch (e) { /* cai para dataURL */ }
+    if (!isAdm()) throw new Error('não foi possível enviar a foto ao servidor');
     return blobToDataURL(blob);
   }
   function renderFotos() { $('pedFotoPrev').innerHTML = fotos.map((f, i) => `<div><img src="${f}"><button data-rm="${i}">✕</button></div>`).join(''); $('pedFotoPrev').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { fotos.splice(+b.dataset.rm, 1); renderFotos(); })); }
@@ -119,7 +124,7 @@ const PedUI = (() => {
     $('pr_alert').innerHTML = m.join('<br>'); $('pr_alert').style.display = m.length ? 'block' : 'none';
   }
   const readRel = () => { const semRede = $('pr_rede').value === K.R_REDE[0]; return { ed: $('pr_ed').value, galhos: $('pr_galhos').value, raiz: $('pr_raiz').value, rede: $('pr_rede').value, fios: semRede ? '' : $('pr_fios').value }; };
-  function submitPedido() {
+  async function submitPedido() {
     const v = (id) => $(id).value.trim();
     const falta = [['ps_nome', 'nome'], ['ps_siape', 'SIAPE'], ['ps_unidade', 'unidade'], ['ps_email', 'e-mail'], ['pp_desc', 'explicação dos motivos']].filter(([id]) => !v(id)).map((x) => x[1]);
     if (falta.length) return toast('Preencha: ' + falta.join(', ') + '.', 'error');
@@ -133,11 +138,20 @@ const PedUI = (() => {
       motivos: [...document.querySelectorAll('#pp_motivos input:checked')].map((i) => i.value), descricao: v('pp_desc'), local: v('pp_local'),
       arvores: drafts.map((d, i) => ({ n: i + 1, lat: +d.lat.toFixed(6), lng: +d.lng.toFixed(6), ref: d.ref.trim(), arvoreId: d.arvoreId || '', med: d.med || null })),
       fotos: fotos.slice(), status: 'Recebido', historico: [{ d: now, e: 'Pedido registrado' }] };
-    db.pedidos.unshift(p); save(); clearDrafts(); fotos = []; renderFotos(); setMarking(false);
+    let pub = p;
+    if (!isAdm()) {
+      try {
+        const r = await fetch('/api/pedidos/novo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }); const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.erro || ('Falha ao enviar (HTTP ' + r.status + ')'), 'error');
+        pub = j.pedido;
+      } catch (e) { return toast('Sem conexão com o servidor; tente novamente.', 'error'); }
+      db.pedidos.unshift(pub);
+    } else { db.pedidos.unshift(p); save(); }
+    clearDrafts(); fotos = []; renderFotos(); setMarking(false);
     ['pp_desc', 'pp_local'].forEach((id) => { $(id).value = ''; }); document.querySelectorAll('#pp_motivos input').forEach((i) => { i.checked = false; });
     ['pr_ed', 'pr_galhos', 'pr_raiz', 'pr_rede', 'pr_fios'].forEach((id) => { $(id).selectedIndex = 0; }); relAlert(); $('pp_decl').checked = false;
     renderPub(); showSub('pub');
-    openModal('Pedido registrado', `<p>Número do pedido: <b>${esc(p.num)}</b></p><p>Acompanhe a análise, o parecer e a ordem de serviço na lista de pedidos.</p>`);
+    openModal('Pedido registrado', `<p>Número do pedido: <b>${esc(pub.num)}</b></p><p>Acompanhe a análise, o parecer e a ordem de serviço na lista de pedidos.</p>`);
   }
 
   /* ───── painel de pedidos ───── */

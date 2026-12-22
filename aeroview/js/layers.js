@@ -22,7 +22,8 @@ const LayerManager = (() => {
 
   function addToMap(layer) {
     if (!map || layer.type === 'base') return;
-    if (!map.isStyleLoaded()) { map.once('load', () => addToMap(layer)); return; }
+    let pronto = false; try { pronto = !!map.getStyle(); } catch (e) { /* estilo ainda não carregado */ }
+    if (!pronto) { map.once('load', () => addToMap(layer)); return; }   // isStyleLoaded() fica falso enquanto tiles carregam; getStyle() basta para adicionar fontes/camadas
     try {
       if (['ortho','dem','dsm','ndvi'].includes(layer.type)) addRasterLayer(layer);
       else if (layer.type === 'vector')    addVectorLayer(layer).catch(e => console.error(e));
@@ -72,7 +73,7 @@ const LayerManager = (() => {
       if (layer.cogUrl) {
         const fileMatch = layer.cogUrl.match(/\/dados\/(.+)$/);
         const fileRef = fileMatch
-          ? `http://localhost:${location.port || 8079}/dados/${fileMatch[1]}`
+          ? `${location.origin}/dados/${fileMatch[1]}`
           : layer.cogUrl;
         const nodata = layer.nodata || '-32767';
         const vizId = srcId + '-viz';
@@ -310,6 +311,7 @@ const LayerManager = (() => {
           </select></div>`:''}
       </div>`;
     wrap.querySelector('.layer-toggle').addEventListener('click',()=>toggleLayer(layer.id));
+    if(layer.bounds){const nm=wrap.querySelector('.layer-name');nm.style.cursor='pointer';nm.title='Clique para ir até esta camada';nm.addEventListener('click',()=>map.fitBounds([[layer.bounds[0],layer.bounds[1]],[layer.bounds[2],layer.bounds[3]]],{padding:40,duration:600}));}
     wrap.querySelector('input[data-ctrl="opacity"]')?.addEventListener('input',e=>{
       setOpacity(layer.id,parseInt(e.target.value)/100);
       wrap.querySelector(`[data-out="${layer.id}-opacity"]`).textContent=e.target.value+'%';
@@ -417,9 +419,21 @@ const LayerManager = (() => {
       if(show!==l.enabled)toggleLayer(l.id);
     });
   }
+  /* Camadas publicadas pelo administrador (catálogo do servidor: /api/catalogo). Todos os visitantes veem as mesmas camadas. */
+  function defDoCatalogo(c) {
+    const st = c.stats, o = c.opcoes || {};
+    const base = { id: 'cat-' + c.id, name: c.nome, enabled: false, opacity: o.opacidade != null ? +o.opacidade : (c.tipo === 'dem' ? 0.8 : 1), cogUrl: location.origin + c.arquivo,
+                   date: c.data, bounds: c.bounds, badge: 'COG', attribution: '', swatch: c.tipo === 'dem' ? 'linear-gradient(135deg,#6a4,#c96)' : 'linear-gradient(135deg,#3a8,#58c)' };
+    if (c.tipo === 'dem') return Object.assign(base, { type: 'dem', colormap: o.colormap || 'terrain', bands: '1', rescale: st ? `${st.p2},${st.p98}` : undefined });
+    const n = Math.min(c.bandas || 3, 3);
+    return Object.assign(base, { type: 'ortho', bands: n >= 3 ? '1,2,3' : '1', rescale: c.dtype && c.dtype !== 'uint8' && st ? `${st.p2},${st.p98}` : undefined });
+  }
   async function fetchCatalog() {
-    if(!cfg.catalogUrl) return;
-    try{const r=await fetch(cfg.catalogUrl+'/layers');if(r.ok)(await r.json()).layers?.forEach(l=>addLayer(l));}catch(e){}
+    try {
+      const r = await fetch('/api/catalogo', { cache: 'no-store' });
+      if (r.ok) ((await r.json()).camadas || []).forEach((c, i) => { const d = defDoCatalogo(c); if (i === 0 && c.tipo !== 'dem') d.enabled = true; addLayer(d); });
+    } catch (e) { /* sem catálogo no servidor */ }
+    if (cfg.catalogUrl) { try { const r = await fetch(cfg.catalogUrl + '/layers'); if (r.ok) (await r.json()).layers?.forEach(l => addLayer(l)); } catch (e) { /* ignorar */ } }
   }
   function getActiveLayers(){return layers.filter(l=>l.enabled).map(l=>l.id);}
   return {init,toggleLayer,setOpacity,queryPoint,addLayer,applyFilter,fetchCatalog,getActiveLayers};

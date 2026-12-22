@@ -3,7 +3,7 @@
   <title>AeroView</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css">
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/viewer.css?v=6">
+  <link rel="stylesheet" href="css/viewer.css?v=7">
 </head><body><div id="app">
 <aside id="sidebar" class="sidebar">
   <div class="sidebar-header">
@@ -16,6 +16,7 @@
     <button class="tab" data-tab="analysis">Análise</button>
     <button class="tab tab-zon" data-tab="zon">ZONEAMENTO_UFAM</button>
     <button class="tab tab-ped" data-tab="ped">PODA_CORTE</button>
+        <button class="tab tab-adm" data-tab="adm" id="tabAdm" style="display:none">ADMIN</button>
   </div>
   <div class="tab-panel active" id="panel-layers">
     <div class="panel-section"><div class="section-header"><span class="section-label">Raster</span><button class="add-btn" id="addLayerBtn">+ Adicionar</button></div><div class="layer-group" id="raster-layers"></div></div>
@@ -91,10 +92,11 @@
         <input type="file" id="zonImportFile" accept=".geojson,.json" style="display:none">
         <button class="btn-ghost full" id="zonImportBtn" style="margin-top:6px;font-size:12px">⬆ Escolher arquivo…</button>
         <div class="zon-upd">
-          <div class="section-label" style="margin:12px 0 6px">Atualizar base (GPKG / DXF)</div>
-          <div class="zan-small">Envie os arquivos revisados (árvores <code>.gpkg</code> com atributos; redes e edificações <code>.dxf</code>). Os conflitos são recalculados e o que foi preenchido aqui (pavimentos, nomes, espécies…) é preservado. O nome do arquivo não importa; valem as camadas.</div>
+          <div class="section-label" style="margin:12px 0 6px">Atualizar base (GPKG / DXF / SHP)</div>
+          <div class="zan-small">Envie os arquivos revisados (árvores <code>.gpkg</code> com atributos; redes e edificações <code>.dxf</code>; postes, faixas e redes em shapefile — envie <code>.shp</code> junto com <code>.dbf .shx .prj</code>). Os conflitos são recalculados e o que foi preenchido aqui (pavimentos, nomes, espécies…) é preservado. O nome do arquivo não importa; valem as camadas.</div>
           <div class="form-field" style="margin:8px 0"><label>Se um atributo for diferente do que está aqui</label><select id="zonUpdPrefer" class="styled-select"><option value="interface">Manter o da interface (preenche só vazios)</option><option value="arquivo">Usar o do arquivo</option></select></div>
-          <input type="file" id="zonUpdFiles" multiple accept=".gpkg,.dxf" style="display:none">
+          <label class="ped-inl" style="margin:2px 0 8px;font-size:12px"><input type="checkbox" id="zonUpdReplace"> Substituir os vetores anteriores (edificações e infraestrutura importadas); as árvores são mantidas</label>
+          <input type="file" id="zonUpdFiles" multiple accept=".gpkg,.dxf,.shp,.dbf,.shx,.prj,.cpg" style="display:none">
           <button class="btn-primary full" id="zonUpdSend" style="font-size:12px">⬆ Escolher arquivos e atualizar…</button>
           <button class="btn-ghost full" id="zonUpdLocal" style="margin-top:2px;font-size:12px">↻ Recalcular com os arquivos já enviados</button>
           <button class="btn-ghost full" id="zonReload" style="margin-top:4px;font-size:12px">⟳ Recarregar do disco e recalcular conflitos</button>
@@ -281,6 +283,35 @@
       </div>
     </div>
   </div>
+  <div class="tab-panel" id="panel-adm">
+    <div class="panel-section" id="admLoginBox">
+      <div class="section-header"><span class="section-label">Administrador</span></div>
+      <div class="adm-note">Entre com a senha para publicar imagens, DEM e vetores.</div>
+      <input type="password" id="admSenha" class="adm-input" placeholder="Senha" autocomplete="current-password">
+      <button class="btn-ghost full" id="admEntrar" style="margin-top:8px">Entrar</button>
+      <div class="adm-msg" id="admLoginMsg"></div>
+    </div>
+    <div id="admMain" style="display:none">
+      <div class="panel-section">
+        <div class="section-header"><span class="section-label">Publicar imagem ou DEM</span><button class="add-btn" id="admSair">Sair</button></div>
+        <div class="form-field"><label>Tipo</label><select id="admTipo" class="adm-input"><option value="ortomosaico">Ortomosaico (imagem)</option><option value="dem">DEM / MDT / MDS (elevação)</option></select></div>
+        <div class="form-field"><label>Camada</label><select id="admCamada" class="adm-input"></select></div>
+        <div class="form-field" id="admNomeRow"><label>Nome da nova camada</label><input id="admNome" class="adm-input" placeholder="ex.: Ortomosaico UFAM 2026"></div>
+        <div class="form-field"><label>Observação desta versão</label><input id="admNota" class="adm-input" placeholder="ex.: voo de dezembro/2026"></div>
+        <input type="file" id="admArq" accept=".tif,.tiff" style="display:none">
+        <button class="btn-ghost full" id="admEscolher">⬆ Escolher GeoTIFF e enviar</button>
+        <div class="adm-bar" id="admBarBox" style="display:none"><div id="admBar"></div></div>
+        <div class="adm-msg" id="admUpMsg"></div>
+        <div class="adm-note">Aceita .tif/.tiff de centenas de MB a vários GB. O envio é feito em partes e retoma se a conexão cair (escolha o mesmo arquivo de novo). O arquivo é convertido em COG no servidor; precisa de espaço livre de ~3× o tamanho.</div>
+      </div>
+      <div class="panel-section"><div class="section-header"><span class="section-label">Conversões</span></div><div id="admJobs" class="adm-list"></div></div>
+      <div class="panel-section"><div class="section-header"><span class="section-label">Arquivos em entrada/ (SFTP)</span></div><div id="admEntrada" class="adm-list"></div></div>
+      <div class="panel-section"><div class="section-header"><span class="section-label">Camadas e versões</span></div><div id="admCamadas" class="adm-list"></div></div>
+      <div class="panel-section"><div class="section-header"><span class="section-label">Vetores — histórico</span></div>
+        <div class="adm-note">Para publicar novos vetores use ZONEAMENTO_UFAM → Atualizar base. Cada atualização guarda uma cópia para desfazer.</div>
+        <div id="admHist" class="adm-list"></div></div>
+    </div>
+  </div>
   <div class="info-box">
     <div class="info-title">Ponto selecionado</div>
     <div class="info-empty" id="infoEmpty">Clique no mapa para consultar</div>
@@ -417,22 +448,15 @@
 <div class="toast" id="toast"></div>
 <script src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js"></script>
-<script src="js/config.js?v=6"></script>
-<script src="js/layers.js?v=6"></script>
-<script src="js/points.js?v=6"></script>
-<script src="js/zoneamento-core.js?v=6"></script>
-<script src="js/zoneamento.js?v=6"></script>
-<script src="js/pedidos-core.js?v=6"></script>
-<script src="js/pedidos.js?v=6"></script>
-<script src="js/ui.js?v=6"></script>
-<script src="js/viewer.js?v=6"></script>
-<script>
-/* Integração com o Campus Map: ?tab=layers|filter|analysis|zon|ped abre a aba pedida; ?embed=1 = dentro do iframe. */
-(function(){var q=new URLSearchParams(location.search),t=q.get('tab');
- if(q.get('embed')) document.documentElement.classList.add('embed');
- if(!t||!/^[a-z]+$/.test(t)) return;
- var n=0,iv=setInterval(function(){var b=document.querySelector('.tab[data-tab="'+t+'"]');
-  if(b&&window.AeroMap&&(t!=='ped'||window.PedUI&&window.AeroMap.getLayer&&window.AeroMap.getLayer('zon-ped-circle'))&&(t!=='zon'||window.ZonUI)){clearInterval(iv);b.click();}
-  else if(++n>150) clearInterval(iv);},200);})();
-</script>
+<script src="js/config.js?v=7"></script>
+<script src="js/layers.js?v=7"></script>
+<script src="js/points.js?v=7"></script>
+<script src="js/auth.js?v=7"></script>
+<script src="js/zoneamento-core.js?v=7"></script>
+<script src="js/zoneamento.js?v=7"></script>
+<script src="js/pedidos-core.js?v=7"></script>
+<script src="js/pedidos.js?v=7"></script>
+<script src="js/admin.js?v=7"></script>
+<script src="js/ui.js?v=7"></script>
+<script src="js/viewer.js?v=7"></script>
 </body></html>

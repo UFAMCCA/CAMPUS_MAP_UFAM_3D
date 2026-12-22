@@ -7,12 +7,14 @@ URL:  http://localhost:8079
 import http.server, urllib.request, urllib.parse, urllib.error
 import subprocess, threading, time, sys, os, re, webbrowser, socketserver, json
 from pathlib import Path
+from admin import Admin, agora_id
 
 PORT     = 8079
 HOST     = os.environ.get('AEROVIEW_HOST', '127.0.0.1')  # use 0.0.0.0 para abrir na rede (sem autenticação!)
 TPORT    = 8010
 ROOT     = Path(__file__).parent.resolve()
 DATA_DIR = ROOT / 'dados'
+VET_EXT = ('.gpkg', '.dxf', '.shp', '.dbf', '.shx', '.prj', '.cpg')   # arquivos aceitos em dados/vetores/
 VENV_DIR = ROOT / '.venv'
 TBASE    = f'http://localhost:{TPORT}'
 
@@ -73,7 +75,7 @@ if sys.platform == 'win32':
     fix_proj()
 
 import uvicorn
-uvicorn.run('aeroview_app:app', host='0.0.0.0',
+uvicorn.run('aeroview_app:app', host='127.0.0.1',
             port=int(os.environ.get('AEROVIEW_TPORT','8010')),
             log_level='warning')
 """, encoding='utf-8')
@@ -102,32 +104,71 @@ if sys.platform == 'win32':
         bad=('PostgreSQL','PostGIS','postgis')
         os.environ['PATH']=os.pathsep.join(p for p in os.environ.get('PATH','').split(os.pathsep) if not any(b.lower() in p.lower() for b in bad))
 
+import json
+import numpy as np
 import rasterio
 from rasterio.enums import Resampling
 from rasterio.shutil import copy as rio_copy
+from rasterio.warp import transform_bounds
 
 src_path, dst_path = sys.argv[1], sys.argv[2]
 tmp_path = dst_path + '.tmp.tif'
-print(f'  Lendo {os.path.basename(src_path)}...')
+print('  Lendo ' + os.path.basename(src_path) + '...')
+meta = {}
 with rasterio.open(src_path) as src:
-    print(f'    {src.width}x{src.height}px | {src.count} bandas | {src.crs}')
+    print('    %dx%dpx | %d bandas | %s' % (src.width, src.height, src.count, src.crs))
+    try: meta['bounds'] = [round(v, 7) for v in transform_bounds(src.crs, 'EPSG:4326', *src.bounds)] if src.crs else None
+    except Exception: meta['bounds'] = None
+    meta.update(bandas=src.count, largura=src.width, altura=src.height, dtype=src.dtypes[0], nodata=src.nodata, crs=str(src.crs) if src.crs else None)
     profile = src.profile.copy()
     profile.update(driver='GTiff', tiled=True, blockxsize=512, blockysize=512,
-                   compress='lzw', predictor=2, interleave='pixel')
+                   compress='lzw', predictor=2 if np.dtype(src.dtypes[0]).kind != 'f' else 3, interleave='pixel', BIGTIFF='IF_SAFER')
     with rasterio.open(tmp_path, 'w', **profile) as tmp:
-        for i in range(1, src.count + 1): tmp.write(src.read(i), i)
+        # copia por blocos: nao carrega a imagem inteira na memoria (arquivos de varios GB)
+        for i in range(1, src.count + 1):
+            for _, win in tmp.block_windows(i):
+                tmp.write(src.read(i, window=win), i, window=win)
 print('  Gerando overviews...')
 with rasterio.open(tmp_path, 'r+') as tmp:
-    tmp.build_overviews([2,4,8,16,32], Resampling.average)
+    tmp.build_overviews([2, 4, 8, 16, 32, 64], Resampling.average)
     tmp.update_tags(ns='rio_overview', resampling='average')
 print('  Finalizando COG...')
 with rasterio.open(tmp_path) as tmp:
     rio_copy(tmp, dst_path, driver='GTiff', copy_src_overviews=True,
              tiled=True, blockxsize=512, blockysize=512,
-             compress='lzw', predictor=2, interleave='pixel')
+             compress='lzw', predictor=2 if np.dtype(tmp.dtypes[0]).kind != 'f' else 3, interleave='pixel', BIGTIFF='IF_SAFER')
 os.remove(tmp_path)
-print(f'  COG: {os.path.basename(dst_path)} ({os.path.getsize(dst_path)/1024/1024:.1f} MB)')
+try:
+    with rasterio.open(dst_path) as d:
+        ov = d.overviews(1); f = ov[-1] if ov else 1
+        a = d.read(1, out_shape=(max(1, d.height // f), max(1, d.width // f)), masked=True)
+        if a.count():
+            v = a.compressed().astype('float64')
+            meta['stats'] = {'min': float(v.min()), 'max': float(v.max()), 'p2': float(np.percentile(v, 2)), 'p98': float(np.percentile(v, 98))}
+except Exception as e:
+    print('  (sem estatisticas: %s)' % e)
+print('  COG: %s (%.1f MB)' % (os.path.basename(dst_path), os.path.getsize(dst_path) / 1024 / 1024))
+print('META:' + json.dumps(meta))
 """, encoding='utf-8')
+
+def run_cog(src, dst):
+    """Converte um GeoTIFF em COG com o python do .venv. Devolve (ok, log, metadados)."""
+    vp = VENV_DIR / ('Scripts/python.exe' if sys.platform == 'win32' else 'bin/python')
+    py = str(vp) if vp.exists() else sys.executable
+    r = subprocess.run([py, str(VENV_DIR / 'make_cog.py'), src, dst], capture_output=True, text=True, encoding='utf-8', errors='replace', env=proj_env())
+    meta = None
+    for ln in r.stdout.splitlines():
+        if ln.startswith('META:'):
+            try: meta = json.loads(ln[5:])
+            except Exception: pass
+    return r.returncode == 0, (r.stdout + r.stderr), meta
+
+_ADM = None
+def get_adm():
+    """Instância única do módulo de administração (recriada se DATA_DIR mudar — usado nos testes)."""
+    global _ADM
+    if _ADM is None or _ADM.D != DATA_DIR: _ADM = Admin(DATA_DIR, run_cog)
+    return _ADM
 
 # ── INSTALL ───────────────────────────────────────────────
 def check_proj_version(py):
@@ -295,10 +336,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             parsed = urllib.parse.urlparse(self.path)
             p = parsed.path
-            if   p == '/debug':                          self._debug()
+            if   p == '/debug':
+                if self._exige_admin(): self._debug()
+            elif p == '/api/me':                         self._json(200, {'admin': self._admin(), 'protegido': get_adm().protegido})
+            elif p == '/api/catalogo':                   self._json(200, {'camadas': get_adm().catalogo_publico()})
+            elif p.startswith('/api/admin/'):            self._admin_get(p, parsed.query)
             elif p == '/api/zon':                        self._zon_get()
-            elif p == '/api/pedidos':                    self._zon_get('pedidos.json')
-            elif p == '/api/vetores':                    self._vetores_get()
+            elif p == '/api/pedidos':                    self._pedidos_get()
+            elif p == '/api/vetores':
+                if self._exige_admin(): self._vetores_get()
             elif p.startswith('/cog/') or p=='/healthz': self._proxy_cog(p, parsed.query)
             elif p.startswith('/proxy/'):                self._proxy_tile(p)
             elif p.startswith('/dados/'):                self._serve_file(p)
@@ -309,9 +355,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except: pass
 
     # ── API ZONEAMENTO_UFAM (persistência local em dados/) ──
-    def _json(self, code, obj):
+    def _ip(self):
+        ip = self.client_address[0]
+        if ip in ('127.0.0.1', '::1'):                       # atrás de proxy reverso local (Caddy/Nginx)
+            ip = (self.headers.get('X-Forwarded-For') or ip).split(',')[0].strip()
+        return ip
+
+    def _admin(self): return get_adm().eh_admin(self.headers.get('Cookie'))
+
+    def _exige_admin(self):
+        if self._admin(): return True
+        self._json(401, {'erro': 'acesso restrito ao administrador', 'login': True}); return False
+
+    def _body_json(self, limit=2 * 1024 * 1024):
+        raw = self._read_body(limit)
+        if raw is None: raise ValueError('corpo vazio ou grande demais')
+        o = json.loads(raw.decode('utf-8'))
+        if not isinstance(o, dict): raise ValueError('esperado objeto JSON')
+        return o
+
+    def _publico_ok(self, rel):
+        """Arquivos de dados/ que qualquer visitante pode baixar (o resto é só do administrador)."""
+        parts = rel.split('/')
+        return parts[0] in ('camadas', 'fotos') or (len(parts) == 1 and Path(rel).suffix.lower() in ('.tif', '.tiff'))
+
+    def _json(self, code, obj, extra=None):
         body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
+        for k, v in (extra or {}).items(): self.send_header(k, v)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Access-Control-Allow-Origin', '*')
@@ -336,6 +407,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _pedidos_get(self):
+        fp = DATA_DIR / 'pedidos.json'
+        if not fp.exists(): self._json(404, {'erro': 'sem dados salvos'}); return
+        db = json.loads(fp.read_bytes().decode('utf-8'))
+        self._json(200, db if self._admin() else get_adm().db_publico(db))
+
+    def _pedido_novo(self):
+        try: ped = get_adm().novo_pedido(self._ip(), self._body_json())
+        except PermissionError as e: self._json(429, {'erro': str(e)}); return
+        except (ValueError, KeyError, TypeError) as e: self._json(400, {'erro': f'pedido inválido: {e}'}); return
+        self._json(200, {'ok': True, 'pedido': ped if self._admin() else get_adm().pedido_publico(ped)})
+
     def _zon_put(self, nome='zoneamento.json'):
         raw = self._read_body(60 * 1024 * 1024)
         if raw is None: self._json(413, {'erro': 'corpo vazio ou grande demais'}); return
@@ -345,6 +428,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             self._json(400, {'erro': f'JSON inválido: {e}'}); return
         DATA_DIR.mkdir(exist_ok=True)
+        if nome == 'zoneamento.json': get_adm().snapshot_vetores('salvamento automático', minimo_s=6 * 3600)
         fp = DATA_DIR / nome
         tmp = DATA_DIR / (nome + '.tmp')
         tmp.write_bytes(raw)
@@ -360,6 +444,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not ext: self._json(415, {'erro': 'use image/jpeg, image/png ou image/webp'}); return
         raw = self._read_body(20 * 1024 * 1024)
         if raw is None: self._json(413, {'erro': 'imagem vazia ou maior que 20 MB'}); return
+        if not (raw[:3] == b'\xff\xd8\xff' or raw[:8] == b'\x89PNG\r\n\x1a\n' or (raw[:4] == b'RIFF' and raw[8:12] == b'WEBP')):
+            self._json(415, {'erro': 'o conteúdo não é uma imagem válida'}); return
+        if not self._admin() and not get_adm().lim_foto.permitir(self._ip()): self._json(429, {'erro': 'limite de envios por hora atingido'}); return
         q = urllib.parse.parse_qs(query)
         ident = re.sub(r'[^A-Za-z0-9_-]', '', (q.get('id') or ['foto'])[0])[:40] or 'foto'
         fdir = DATA_DIR / 'fotos'; fdir.mkdir(parents=True, exist_ok=True)
@@ -372,7 +459,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         q = urllib.parse.parse_qs(query)
         nome = os.path.basename((q.get('nome') or [''])[0])
         nome = re.sub(r'[^\w.\- ]', '_', nome, flags=re.UNICODE).strip('. ')
-        if not nome.lower().endswith(('.gpkg', '.dxf')): self._json(415, {'erro': 'envie arquivos .gpkg ou .dxf'}); return
+        if not nome.lower().endswith(VET_EXT): self._json(415, {'erro': 'envie arquivos .gpkg, .dxf ou shapefile (.shp com .dbf/.shx/.prj/.cpg)'}); return
         n = int(self.headers.get('Content-Length') or 0)
         if n <= 0 or n > 500 * 1024 * 1024: self._json(413, {'erro': 'arquivo vazio ou maior que 500 MB'}); return
         vdir = DATA_DIR / 'vetores'; vdir.mkdir(parents=True, exist_ok=True)
@@ -388,7 +475,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _vetores_get(self):
         vdir = DATA_DIR / 'vetores'
-        arqs = sorted(p for p in vdir.glob('*') if p.suffix.lower() in ('.gpkg', '.dxf')) if vdir.exists() else []
+        arqs = sorted(p for p in vdir.glob('*') if p.suffix.lower() in VET_EXT) if vdir.exists() else []
         self._json(200, {'arquivos': [{'nome': p.name, 'bytes': p.stat().st_size, 'modificado': time.strftime('%d/%m/%Y %H:%M', time.localtime(p.stat().st_mtime))} for p in arqs]})
 
     _base_lock = threading.Lock()
@@ -397,8 +484,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         prefer = (urllib.parse.parse_qs(query).get('preferir') or ['interface'])[0]
         if prefer not in ('interface', 'arquivo'): self._json(400, {'erro': 'preferir inválido'}); return
         vdir = DATA_DIR / 'vetores'; script = ROOT / 'scripts' / 'importar_vetores.py'
-        if not vdir.exists() or not any(p.suffix.lower() in ('.gpkg', '.dxf') for p in vdir.glob('*')):
-            self._json(400, {'erro': 'Nenhum .gpkg/.dxf em dados/vetores/. Envie os arquivos primeiro.'}); return
+        if not vdir.exists() or not any(p.suffix.lower() in ('.gpkg', '.dxf', '.shp') for p in vdir.glob('*')):
+            self._json(400, {'erro': 'Nenhum .gpkg/.dxf/.shp em dados/vetores/. Envie os arquivos primeiro.'}); return
         if not script.exists(): self._json(500, {'erro': 'scripts/importar_vetores.py não encontrado'}); return
         if not self._base_lock.acquire(blocking=False): self._json(409, {'erro': 'já existe uma atualização em andamento'}); return
         try:
@@ -410,12 +497,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 r = subprocess.run([py, '-m', 'pip', 'install', 'ezdxf', 'pyproj', '-q', '--no-warn-script-location'], capture_output=True, text=True, env=env)
                 if r.returncode != 0: self._json(500, {'erro': 'falha ao instalar ezdxf/pyproj', 'log': r.stderr[-1500:]}); return
             DATA_DIR.mkdir(exist_ok=True)
-            r = subprocess.run([py, str(script), str(vdir), '--saida', str(DATA_DIR / 'zoneamento.json'), '--preferir', prefer],
+            get_adm().snapshot_vetores('antes de atualizar a base')
+            r = subprocess.run([py, str(script), str(vdir), '--saida', str(DATA_DIR / 'zoneamento.json'), '--preferir', prefer] + (['--substituir'] if (urllib.parse.parse_qs(query).get('substituir') or ['0'])[0] == '1' else []),
                                capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=900, cwd=str(ROOT))
             if r.returncode != 0: self._json(500, {'erro': 'a conversão falhou', 'log': (r.stderr or r.stdout)[-2000:]}); return
             rel = None
             for ln in r.stdout.splitlines():
                 if ln.startswith('REPORT:'): rel = json.loads(ln[7:])
+            get_adm().arquivar_fontes_vetores(agora_id())
             self._json(200, {'ok': True, 'relatorio': rel, 'log': r.stdout[:400]})
         except subprocess.TimeoutExpired: self._json(504, {'erro': 'tempo esgotado (15 min)'})
         finally: self._base_lock.release()
@@ -423,8 +512,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_PUT(self):
         try:
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path == '/api/zon': self._zon_put()
-            elif parsed.path == '/api/pedidos': self._zon_put('pedidos.json')
+            if parsed.path == '/api/zon':
+                if self._exige_admin(): self._zon_put()
+            elif parsed.path == '/api/pedidos':
+                if self._exige_admin(): self._zon_put('pedidos.json')
+            elif parsed.path == '/api/admin/upload/chunk':
+                if self._exige_admin(): self._admin_chunk(parsed.query)
             else: self._json(404, {'erro': 'rota inexistente'})
         except Exception as e:
             print(f'  ERRO PUT {self.path}: {e}')
@@ -435,13 +528,68 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == '/api/foto': self._foto_post(parsed.query)
-            elif parsed.path == '/api/vetor': self._vetor_post(parsed.query)
-            elif parsed.path == '/api/atualizar-base': self._atualizar_base(parsed.query)
+            elif parsed.path == '/api/login': self._login()
+            elif parsed.path == '/api/logout': self._json(200, {'ok': True}, {'Set-Cookie': 'av_adm=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'})
+            elif parsed.path == '/api/pedidos/novo': self._pedido_novo()
+            elif parsed.path == '/api/vetor':
+                if self._exige_admin(): self._vetor_post(parsed.query)
+            elif parsed.path == '/api/atualizar-base':
+                if self._exige_admin(): self._atualizar_base(parsed.query)
+            elif parsed.path.startswith('/api/admin/'):
+                if self._exige_admin(): self._admin_post(parsed.path, parsed.query)
             else: self._json(404, {'erro': 'rota inexistente'})
         except Exception as e:
             print(f'  ERRO POST {self.path}: {e}')
             try: self._json(500, {'erro': str(e)})
             except Exception: pass
+
+    # ── ADMINISTRAÇÃO ────────────────────────────────────
+    def _login(self):
+        try: o = self._body_json(4096)
+        except Exception: self._json(400, {'erro': 'requisição inválida'}); return
+        tok, motivo = get_adm().login(self._ip(), str(o.get('senha', '')))
+        if not tok: self._json(429 if 'muitas' in motivo else 401, {'erro': motivo}); return
+        sec = '; Secure' if (self.headers.get('X-Forwarded-Proto') or '').lower() == 'https' else ''
+        self._json(200, {'ok': True}, {'Set-Cookie': f'av_adm={tok}; Path=/; Max-Age=43200; HttpOnly; SameSite=Lax{sec}'})
+
+    def _admin_get(self, p, query):
+        if not self._exige_admin(): return
+        q = urllib.parse.parse_qs(query)
+        if p == '/api/admin/catalogo':
+            self._json(200, dict(get_adm().catalogo_admin(), entrada=get_adm().listar_entrada(), jobs=get_adm().listar_jobs()))
+        elif p == '/api/admin/jobs': self._json(200, {'jobs': get_adm().listar_jobs()})
+        elif p == '/api/admin/upload/status':
+            try: self._json(200, get_adm().upload_status((q.get('id') or [''])[0]))
+            except KeyError as e: self._json(404, {'erro': str(e)})
+        elif p == '/api/admin/historico': self._json(200, {'vetores': get_adm().historico_vetores()})
+        else: self._json(404, {'erro': 'rota inexistente'})
+
+    def _admin_chunk(self, query):
+        q = urllib.parse.parse_qs(query); n = int(self.headers.get('Content-Length') or 0)
+        try:
+            fim = get_adm().upload_chunk((q.get('id') or [''])[0], int((q.get('offset') or ['-1'])[0]), self.rfile.read, n)
+            self._json(200, {'ok': True, 'recebido': fim})
+        except KeyError as e: self._json(404, {'erro': str(e)})
+        except ValueError as e: self._json(409, {'erro': str(e)})
+
+    def _admin_post(self, p, query):
+        q = urllib.parse.parse_qs(query)
+        try:
+            if p == '/api/admin/upload/init':
+                o = self._body_json(); uid = get_adm().upload_init(o.get('nome'), o.get('tamanho'), o.get('tipo'), o.get('camada_id'), o.get('nome_camada'), o.get('nota'))
+                self._json(200, {'ok': True, 'id': uid})
+            elif p == '/api/admin/upload/finish': self._json(200, {'ok': True, 'job': get_adm().upload_finish((q.get('id') or [''])[0])})
+            elif p == '/api/admin/registrar':
+                o = self._body_json(); self._json(200, {'ok': True, 'job': get_adm().registrar_entrada(o.get('arquivo'), o.get('tipo'), o.get('camada_id'), o.get('nome_camada'), o.get('nota'))})
+            elif p == '/api/admin/camadas/restaurar': o = self._body_json(); self._json(200, {'ok': True, 'camada': get_adm().restaurar_versao(o.get('id'), o.get('v'))})
+            elif p == '/api/admin/camadas/editar':
+                o = self._body_json(); self._json(200, {'ok': True, 'camada': get_adm().editar_camada(o.get('id'), o.get('nome'), o.get('visivel'), o.get('opcoes'))})
+            elif p == '/api/admin/camadas/excluir-versao': o = self._body_json(); self._json(200, {'ok': True, 'camada': get_adm().excluir_versao(o.get('id'), o.get('v'))})
+            elif p == '/api/admin/camadas/excluir': o = self._body_json(); get_adm().excluir_camada(o.get('id')); self._json(200, {'ok': True})
+            elif p == '/api/admin/historico/restaurar': o = self._body_json(); self._json(200, {'ok': True, 'restaurado': get_adm().restaurar_vetores(o.get('id'))})
+            else: self._json(404, {'erro': 'rota inexistente'})
+        except KeyError as e: self._json(404, {'erro': str(e).strip("'")})
+        except (ValueError, TypeError) as e: self._json(400, {'erro': str(e)})
 
     # ── PROXY COG → TITILER ──────────────────────────────
     def _proxy_cog(self, path, query):
@@ -469,7 +617,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if 'url' in params:
                 file_url = params['url'][0]
                 m = re.match(r'https?://[^/]+/dados/(.+)', file_url)
+                if get_adm().protegido and not self._admin() and not (m and '..' not in m.group(1) and self._publico_ok(m.group(1))):
+                    self._json(403, {'erro': 'camada não permitida'}); return
                 if m:
+                    if '..' in m.group(1): self._json(400, {'erro': 'caminho inválido'}); return
                     local = str(DATA_DIR / m.group(1))
                     if sys.platform == 'win32':
                         local = local.replace('\\', '/')
@@ -568,8 +719,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         rel = path.lstrip('/')
         try:
             fp = (ROOT / rel).resolve()
-            if not str(fp).startswith(str(DATA_DIR)): self.send_error(403); return
-        except: self.send_error(400); return
+            if not str(fp).startswith(str(DATA_DIR) + os.sep): self.send_error(403); return
+            if not self._admin() and not self._publico_ok(fp.relative_to(DATA_DIR).as_posix()): self.send_error(403); return
+        except Exception: self.send_error(400); return
         if not fp.exists() or not fp.is_file(): self.send_error(404, rel); return
         size = fp.stat().st_size
         mime = {'.tif':'image/tiff','.tiff':'image/tiff','.png':'image/png',
@@ -643,6 +795,8 @@ def main():
     tproc = start_titiler(py)
     convert_tifs(py)
     srv = ThreadedHTTPServer((HOST, PORT), Handler)
+    if get_adm().protegido: print('  🔒 Login de administrador ATIVO (AEROVIEW_ADMIN_PASSWORD)')
+    elif HOST != '127.0.0.1': print('  ⚠  ATENÇÃO: servidor exposto na rede SEM senha de administrador. Defina AEROVIEW_ADMIN_PASSWORD.')
     url = f'http://localhost:{PORT}'
     print(f'\n  ✅ Frontend : {url}')
     print(f'  ✅ TiTiler  : http://localhost:{TPORT}')

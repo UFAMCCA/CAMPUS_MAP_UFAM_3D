@@ -259,5 +259,20 @@ table.ped-mx td,table.ped-mx th{text-align:center}.pr0{background:#dcefe0}.pr1{b
 @media print{body.ped-printing>*:not(#pedPrint){display:none!important}body.ped-printing #pedPrint{display:block!important}@page{size:A4;margin:15mm}}
 .ped-marker{width:26px;height:26px;border-radius:50%;background:#16a34a;color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:grab}
 
-/* quando aberto dentro do Campus Map (iframe) */
-html.embed body{margin:0}
+/* ADMIN / acesso público */
+.adm-input{width:100%;box-sizing:border-box;padding:6px 8px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;color:var(--text);font-size:12px}
+.adm-note{font-size:11px;color:var(--text-dim);margin:6px 0;line-height:1.4}
+.adm-msg{font-size:12px;margin-top:6px;min-height:14px}.adm-msg.err{color:#e5645a}.adm-msg.ok{color:#5fbf7a}
+.adm-bar{height:8px;background:var(--bg3);border-radius:4px;margin-top:8px;overflow:hidden}.adm-bar>div{height:100%;width:0;background:var(--accent);transition:width .2s}
+.adm-list{display:flex;flex-direction:column;gap:6px;font-size:12px}
+.adm-card{border:1px solid var(--border2);border-radius:6px;padding:7px 9px;background:var(--bg)}
+.adm-card h4{margin:0 0 4px;font-size:12px;display:flex;justify-content:space-between;gap:6px}
+.adm-ver{display:flex;align-items:center;gap:6px;padding:3px 0;border-top:1px solid var(--border);font-size:11px;color:var(--text-muted)}
+.adm-ver span.g{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-ver.atual{color:var(--text)}
+.adm-mini{font-size:10px;padding:2px 6px;border:1px solid var(--border2);background:transparent;color:var(--text);border-radius:4px;cursor:pointer}
+.adm-mini:hover{background:var(--bg3)}.adm-mini.red{color:#e5645a}
+body.av-public .tab-adm{display:none!important}
+body.av-public [data-admin-only],body.av-public #zon-edit-only{display:none!important}
+body.av-public .ped-sub[data-sub=an],body.av-public .ped-sub[data-sub=os],body.av-public .ped-sub[data-sub=cfg]{display:none}
+body.av-public #zonToolTree,body.av-public #zonToolBuilding,body.av-public #zonToolObra,body.av-public #zonToolZona,body.av-public #zonToolInfra,body.av-public #zonImportKind,body.av-public #zonImportBtn,body.av-public .zon-upd,body.av-public #pdAnalisar,body.av-public #pdOS,body.av-public #pdParecer,body.av-public #pdDel,body.av-public #addLayerBtn{display:none!important}
