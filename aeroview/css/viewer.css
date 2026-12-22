@@ -258,6 +258,3 @@ table.ped-mx td,table.ped-mx th{text-align:center}.pr0{background:#dcefe0}.pr1{b
 #pedPrint{display:none}
 @media print{body.ped-printing>*:not(#pedPrint){display:none!important}body.ped-printing #pedPrint{display:block!important}@page{size:A4;margin:15mm}}
 .ped-marker{width:26px;height:26px;border-radius:50%;background:#16a34a;color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:grab}
-
-/* quando aberto dentro do Campus Map (iframe) */
-html.embed body{margin:0}

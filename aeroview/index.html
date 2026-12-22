@@ -91,10 +91,11 @@
         <input type="file" id="zonImportFile" accept=".geojson,.json" style="display:none">
         <button class="btn-ghost full" id="zonImportBtn" style="margin-top:6px;font-size:12px">⬆ Escolher arquivo…</button>
         <div class="zon-upd">
-          <div class="section-label" style="margin:12px 0 6px">Atualizar base (GPKG / DXF)</div>
-          <div class="zan-small">Envie os arquivos revisados (árvores <code>.gpkg</code> com atributos; redes e edificações <code>.dxf</code>). Os conflitos são recalculados e o que foi preenchido aqui (pavimentos, nomes, espécies…) é preservado. O nome do arquivo não importa; valem as camadas.</div>
+          <div class="section-label" style="margin:12px 0 6px">Atualizar base (GPKG / DXF / SHP)</div>
+          <div class="zan-small">Envie os arquivos revisados (árvores <code>.gpkg</code> com atributos; redes e edificações <code>.dxf</code>; postes, faixas e redes em shapefile — envie <code>.shp</code> junto com <code>.dbf .shx .prj</code>). Os conflitos são recalculados e o que foi preenchido aqui (pavimentos, nomes, espécies…) é preservado. O nome do arquivo não importa; valem as camadas.</div>
           <div class="form-field" style="margin:8px 0"><label>Se um atributo for diferente do que está aqui</label><select id="zonUpdPrefer" class="styled-select"><option value="interface">Manter o da interface (preenche só vazios)</option><option value="arquivo">Usar o do arquivo</option></select></div>
-          <input type="file" id="zonUpdFiles" multiple accept=".gpkg,.dxf" style="display:none">
+          <label class="ped-inl" style="margin:2px 0 8px;font-size:12px"><input type="checkbox" id="zonUpdReplace"> Substituir os vetores anteriores (edificações e infraestrutura importadas); as árvores são mantidas</label>
+          <input type="file" id="zonUpdFiles" multiple accept=".gpkg,.dxf,.shp,.dbf,.shx,.prj,.cpg" style="display:none">
           <button class="btn-primary full" id="zonUpdSend" style="font-size:12px">⬆ Escolher arquivos e atualizar…</button>
           <button class="btn-ghost full" id="zonUpdLocal" style="margin-top:2px;font-size:12px">↻ Recalcular com os arquivos já enviados</button>
           <button class="btn-ghost full" id="zonReload" style="margin-top:4px;font-size:12px">⟳ Recarregar do disco e recalcular conflitos</button>
@@ -426,13 +427,4 @@
 <script src="js/pedidos.js?v=6"></script>
 <script src="js/ui.js?v=6"></script>
 <script src="js/viewer.js?v=6"></script>
-<script>
-/* Integração com o Campus Map: ?tab=layers|filter|analysis|zon|ped abre a aba pedida; ?embed=1 = dentro do iframe. */
-(function(){var q=new URLSearchParams(location.search),t=q.get('tab');
- if(q.get('embed')) document.documentElement.classList.add('embed');
- if(!t||!/^[a-z]+$/.test(t)) return;
- var n=0,iv=setInterval(function(){var b=document.querySelector('.tab[data-tab="'+t+'"]');
-  if(b&&window.AeroMap&&(t!=='ped'||window.PedUI&&window.AeroMap.getLayer&&window.AeroMap.getLayer('zon-ped-circle'))&&(t!=='zon'||window.ZonUI)){clearInterval(iv);b.click();}
-  else if(++n>150) clearInterval(iv);},200);})();
-</script>
 </body></html>

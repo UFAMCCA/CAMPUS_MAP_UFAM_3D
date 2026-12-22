@@ -13,6 +13,7 @@ HOST     = os.environ.get('AEROVIEW_HOST', '127.0.0.1')  # use 0.0.0.0 para abri
 TPORT    = 8010
 ROOT     = Path(__file__).parent.resolve()
 DATA_DIR = ROOT / 'dados'
+VET_EXT = ('.gpkg', '.dxf', '.shp', '.dbf', '.shx', '.prj', '.cpg')   # arquivos aceitos em dados/vetores/
 VENV_DIR = ROOT / '.venv'
 TBASE    = f'http://localhost:{TPORT}'
 
@@ -372,7 +373,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         q = urllib.parse.parse_qs(query)
         nome = os.path.basename((q.get('nome') or [''])[0])
         nome = re.sub(r'[^\w.\- ]', '_', nome, flags=re.UNICODE).strip('. ')
-        if not nome.lower().endswith(('.gpkg', '.dxf')): self._json(415, {'erro': 'envie arquivos .gpkg ou .dxf'}); return
+        if not nome.lower().endswith(VET_EXT): self._json(415, {'erro': 'envie arquivos .gpkg, .dxf ou shapefile (.shp com .dbf/.shx/.prj/.cpg)'}); return
         n = int(self.headers.get('Content-Length') or 0)
         if n <= 0 or n > 500 * 1024 * 1024: self._json(413, {'erro': 'arquivo vazio ou maior que 500 MB'}); return
         vdir = DATA_DIR / 'vetores'; vdir.mkdir(parents=True, exist_ok=True)
@@ -388,7 +389,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _vetores_get(self):
         vdir = DATA_DIR / 'vetores'
-        arqs = sorted(p for p in vdir.glob('*') if p.suffix.lower() in ('.gpkg', '.dxf')) if vdir.exists() else []
+        arqs = sorted(p for p in vdir.glob('*') if p.suffix.lower() in VET_EXT) if vdir.exists() else []
         self._json(200, {'arquivos': [{'nome': p.name, 'bytes': p.stat().st_size, 'modificado': time.strftime('%d/%m/%Y %H:%M', time.localtime(p.stat().st_mtime))} for p in arqs]})
 
     _base_lock = threading.Lock()
@@ -397,8 +398,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         prefer = (urllib.parse.parse_qs(query).get('preferir') or ['interface'])[0]
         if prefer not in ('interface', 'arquivo'): self._json(400, {'erro': 'preferir inválido'}); return
         vdir = DATA_DIR / 'vetores'; script = ROOT / 'scripts' / 'importar_vetores.py'
-        if not vdir.exists() or not any(p.suffix.lower() in ('.gpkg', '.dxf') for p in vdir.glob('*')):
-            self._json(400, {'erro': 'Nenhum .gpkg/.dxf em dados/vetores/. Envie os arquivos primeiro.'}); return
+        if not vdir.exists() or not any(p.suffix.lower() in ('.gpkg', '.dxf', '.shp') for p in vdir.glob('*')):
+            self._json(400, {'erro': 'Nenhum .gpkg/.dxf/.shp em dados/vetores/. Envie os arquivos primeiro.'}); return
         if not script.exists(): self._json(500, {'erro': 'scripts/importar_vetores.py não encontrado'}); return
         if not self._base_lock.acquire(blocking=False): self._json(409, {'erro': 'já existe uma atualização em andamento'}); return
         try:
@@ -410,7 +411,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 r = subprocess.run([py, '-m', 'pip', 'install', 'ezdxf', 'pyproj', '-q', '--no-warn-script-location'], capture_output=True, text=True, env=env)
                 if r.returncode != 0: self._json(500, {'erro': 'falha ao instalar ezdxf/pyproj', 'log': r.stderr[-1500:]}); return
             DATA_DIR.mkdir(exist_ok=True)
-            r = subprocess.run([py, str(script), str(vdir), '--saida', str(DATA_DIR / 'zoneamento.json'), '--preferir', prefer],
+            r = subprocess.run([py, str(script), str(vdir), '--saida', str(DATA_DIR / 'zoneamento.json'), '--preferir', prefer] + (['--substituir'] if (urllib.parse.parse_qs(query).get('substituir') or ['0'])[0] == '1' else []),
                                capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=900, cwd=str(ROOT))
             if r.returncode != 0: self._json(500, {'erro': 'a conversão falhou', 'log': (r.stderr or r.stdout)[-2000:]}); return
             rel = None

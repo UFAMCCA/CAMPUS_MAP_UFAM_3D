@@ -13,7 +13,7 @@ const ZonUI = (() => {
 
   const COR = { baixo: '#1a7f5a', medio: '#d4a017', alto: '#e67e22', critico: '#c0392b', baixa: '#1a7f5a', media: '#d4a017', alta: '#e67e22', critica: '#c0392b' };
   const CLS_LABEL = { baixo: 'Baixo', medio: 'Médio', alto: 'Alto', critico: 'Crítico', baixa: 'Baixa', media: 'Média', alta: 'Alta', critica: 'Crítica' };
-  const INFRA_COR = { aerea: '#e0b000', subterranea: '#e67e22', drenagem: '#1a6fa8', agua: '#17a2b8', esgoto: '#8b5a2b', outro: '#7f8c8d', calcada: '#95a5a6', estrutura: '#8e44ad' };
+  const INFRA_COR = { aerea: '#e0b000', subterranea: '#e67e22', drenagem: '#1a6fa8', agua: '#17a2b8', esgoto: '#8b5a2b', outro: '#7f8c8d', calcada: '#95a5a6', estrutura: '#8e44ad', poste: '#c0392b', faixa: '#f1c40f', mt: '#d35400', bt: '#2980b9' };
   const CONF_LABEL = { rede_aerea: 'Rede elétrica aérea', rede_subterranea: 'Rede elétrica subterrânea', tubulacao: 'Tubulação', calcada: 'Calçada', edificacao: 'Edificação', arvore_dentro: 'Árvore na obra', arvore_raiz: 'Raízes atingidas', arvore_copa: 'Copa invade a obra' };
   const SEV_LABEL = { alta: 'ALTA', media: 'MÉDIA', baixa: 'BAIXA' };
 
@@ -37,7 +37,7 @@ const ZonUI = (() => {
   let data = { arvores: EMPTY(), infra: EMPTY(), edificacoes: EMPTY(), obras: EMPTY(), zonas: EMPTY() };
   let params = Object.assign({}, C.DEFAULTS);
   let S = { ctx: null, an: {}, edifAn: {}, obraAn: {}, zonaAn: {}, sum: null, cal: [] };
-  const LAYER_IDS = ['zon-zonas-fill', 'zon-zonas-line', 'zon-infra-calc', 'zon-infra-line', 'zon-infra-sub', 'zon-obras-fill', 'zon-obras-line', 'zon-edif-ext', 'zon-edif-line', 'zon-copas', 'zon-copas-line', 'zon-raizes', 'zon-arv', 'zon-sel-fl', 'zon-sel-ln', 'zon-sel-pt', 'zon-draw-fl', 'zon-draw-ln', 'zon-draw-pt'];
+  const LAYER_IDS = ['zon-zonas-fill', 'zon-zonas-line', 'zon-infra-calc', 'zon-infra-line', 'zon-infra-pt', 'zon-infra-sub', 'zon-obras-fill', 'zon-obras-line', 'zon-edif-ext', 'zon-edif-line', 'zon-copas', 'zon-copas-line', 'zon-raizes', 'zon-arv', 'zon-sel-fl', 'zon-sel-ln', 'zon-sel-pt', 'zon-draw-fl', 'zon-draw-ln', 'zon-draw-pt'];
   const KINDS = {
     arvore: { key: 'arvores', prefix: 'ARV', label: 'Árvore', icon: '🌳' },
     edificacao: { key: 'edificacoes', prefix: 'EDF', label: 'Edificação', icon: '🏢' },
@@ -129,7 +129,8 @@ const ZonUI = (() => {
     });
     map.getSource('zon-arv').setData(FC(trees)); map.getSource('zon-copas').setData(FC(copas)); map.getSource('zon-raizes').setData(FC(raizes));
     map.getSource('zon-infra').setData(FC(data.infra.features.map((f) => {
-      const p = f.properties, k = p.tipo === 'rede_eletrica' ? (p.subtipo === 'subterranea' ? 'subterranea' : 'aerea') : p.tipo === 'tubulacao' ? (p.subtipo || 'outro') : p.tipo === 'estrutura' ? 'estrutura' : 'calcada';
+      let p = f.properties, k = p.tipo === 'rede_eletrica' ? (p.subtipo === 'subterranea' ? 'subterranea' : 'aerea') : p.tipo === 'tubulacao' ? (p.subtipo || 'outro') : p.tipo === 'estrutura' ? 'estrutura' : p.tipo === 'poste' ? 'poste' : p.tipo === 'faixa_rede' ? 'faixa' : 'calcada';
+      if (k === 'aerea' && p.tensao === 'media') k = 'mt'; else if (k === 'aerea' && p.tensao === 'baixa') k = 'bt';
       return { type: 'Feature', properties: { id: p.id, tipo: p.tipo, subtipo: p.subtipo || '', _cor: INFRA_COR[k] || INFRA_COR.outro }, geometry: f.geometry };
     })));
     map.getSource('zon-edif').setData(FC(data.edificacoes.features.map((f) => ({ type: 'Feature', properties: { id: f.properties.id, _h: (parseFloat(f.properties.altura_m) || (parseFloat(f.properties.pavimentos) || 1) * 3.2) }, geometry: f.geometry }))));
@@ -150,8 +151,9 @@ const ZonUI = (() => {
     const L = (l) => map.addLayer(l);
     L({ id: 'zon-zonas-fill', type: 'fill', source: 'zon-zonas', paint: { 'fill-color': colorMatch('_cls'), 'fill-opacity': 0.16 } });
     L({ id: 'zon-zonas-line', type: 'line', source: 'zon-zonas', paint: { 'line-color': colorMatch('_cls'), 'line-width': 2, 'line-dasharray': [4, 2] } });
-    L({ id: 'zon-infra-calc', type: 'fill', source: 'zon-infra', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': ['get', '_cor'], 'fill-opacity': 0.55, 'fill-outline-color': '#6b7280' } });
+    L({ id: 'zon-infra-calc', type: 'fill', source: 'zon-infra', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': ['get', '_cor'], 'fill-opacity': ['case', ['==', ['get', 'tipo'], 'faixa_rede'], 0.28, 0.55], 'fill-outline-color': '#6b7280' } });
     L({ id: 'zon-infra-line', type: 'line', source: 'zon-infra', filter: ['all', ['!=', ['geometry-type'], 'Polygon'], ['!=', ['get', 'subtipo'], 'subterranea']], layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', '_cor'], 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.5, 20, 4] } });
+    L({ id: 'zon-infra-pt', type: 'circle', source: 'zon-infra', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-color': ['get', '_cor'], 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2.5, 20, 6], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
     L({ id: 'zon-infra-sub', type: 'line', source: 'zon-infra', filter: ['all', ['!=', ['geometry-type'], 'Polygon'], ['==', ['get', 'subtipo'], 'subterranea']], paint: { 'line-color': ['get', '_cor'], 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.5, 20, 4], 'line-dasharray': [2, 2] } });
     L({ id: 'zon-obras-fill', type: 'fill', source: 'zon-obras', paint: { 'fill-color': colorMatch('_cls'), 'fill-opacity': 0.32 } });
     L({ id: 'zon-obras-line', type: 'line', source: 'zon-obras', paint: { 'line-color': colorMatch('_cls'), 'line-width': 2.5 } });
@@ -274,13 +276,13 @@ const ZonUI = (() => {
     ],
     infra: [
       { h: 'Identificação' }, { k: 'id', label: 'Código', ro: true }, { k: 'nome', label: 'Nome / trecho', full: true },
-      { k: 'tipo', label: 'Tipo', type: 'select', opts: OPT([['rede_eletrica', 'Rede elétrica'], ['tubulacao', 'Tubulação'], ['calcada', 'Calçada / passeio'], ['estrutura', 'Estrutura (campo, quadra…)']]) },
+      { k: 'tipo', label: 'Tipo', type: 'select', opts: OPT([['rede_eletrica', 'Rede elétrica'], ['tubulacao', 'Tubulação'], ['calcada', 'Calçada / passeio'], ['estrutura', 'Estrutura (campo, quadra…)'], ['poste', 'Poste'], ['faixa_rede', 'Faixa de segurança da rede']]) },
       { k: 'subtipo', label: 'Subtipo', type: 'select', opts: [] },
       { k: 'diametro_mm', label: 'Diâmetro (mm) — tubulação', type: 'number', step: '10', min: 0, max: 5000 },
       { k: 'obs', label: 'Observações', type: 'textarea', full: true }
     ]
   };
-  const SUBTIPOS = { rede_eletrica: [['aerea', 'Aérea'], ['subterranea', 'Subterrânea']], tubulacao: [['drenagem', 'Drenagem pluvial'], ['agua', 'Água'], ['esgoto', 'Esgoto'], ['outro', 'Outra']], calcada: [['', '—']], estrutura: [['estrutura', 'Estrutura']] };
+  const SUBTIPOS = { rede_eletrica: [['aerea', 'Aérea'], ['subterranea', 'Subterrânea']], tubulacao: [['drenagem', 'Drenagem pluvial'], ['agua', 'Água'], ['esgoto', 'Esgoto'], ['outro', 'Outra']], calcada: [['', '—']], estrutura: [['estrutura', 'Estrutura']], poste: [['poste', 'Poste']], faixa_rede: [['faixa', 'Faixa']] };
 
   function fieldHTML(f, v) {
     if (f.h) return '<div class="zf-h">' + esc(f.h) + '</div>';
@@ -451,7 +453,7 @@ const ZonUI = (() => {
   function onMapClick(e) {
     if (!active || drawing || (window._aeroviewGetMode && window._aeroviewGetMode() !== 'zon')) return;
     const r = 6, bb = [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]];
-    const layers = ['zon-arv', 'zon-infra-line', 'zon-infra-sub', 'zon-infra-calc', 'zon-edif-ext', 'zon-edif-line', 'zon-obras-fill', 'zon-zonas-line'].filter((l) => map.getLayer(l));
+    const layers = ['zon-arv', 'zon-infra-pt', 'zon-infra-line', 'zon-infra-sub', 'zon-infra-calc', 'zon-edif-ext', 'zon-edif-line', 'zon-obras-fill', 'zon-zonas-line'].filter((l) => map.getLayer(l));
     const hits = map.queryRenderedFeatures(bb, { layers });
     if (!hits.length) { selected = null; paintSelected(); return; }
     const h = hits[0], kind = kindOfLayer(h.layer.id), f = getF(kind, h.properties.id); if (!f) return;
@@ -531,7 +533,7 @@ const ZonUI = (() => {
   }
 
   /* ───── camadas / parâmetros ───── */
-  const TOGGLES = [['zon-arv', 'Árvores', ['zon-arv']], ['zon-copas', 'Copas', ['zon-copas', 'zon-copas-line']], ['zon-raizes', 'Zona de raízes', ['zon-raizes']], ['zon-infra', 'Infraestrutura (redes, tubos, calçadas)', ['zon-infra-calc', 'zon-infra-line', 'zon-infra-sub']], ['zon-edif', 'Edificações', ['zon-edif-ext', 'zon-edif-line']], ['zon-obras', 'Obras', ['zon-obras-fill', 'zon-obras-line']], ['zon-zonas', 'Zonas', ['zon-zonas-fill', 'zon-zonas-line']]];
+  const TOGGLES = [['zon-arv', 'Árvores', ['zon-arv']], ['zon-copas', 'Copas', ['zon-copas', 'zon-copas-line']], ['zon-raizes', 'Zona de raízes', ['zon-raizes']], ['zon-infra', 'Infraestrutura (redes, tubos, calçadas)', ['zon-infra-calc', 'zon-infra-line', 'zon-infra-pt', 'zon-infra-sub']], ['zon-edif', 'Edificações', ['zon-edif-ext', 'zon-edif-line']], ['zon-obras', 'Obras', ['zon-obras-fill', 'zon-obras-line']], ['zon-zonas', 'Zonas', ['zon-zonas-fill', 'zon-zonas-line']]];
   function buildToggles() {
     $('zonToggles').innerHTML = TOGGLES.map((t) => '<label class="zon-tg"><input type="checkbox" data-t="' + t[0] + '"' + (t[0] === 'zon-raizes' ? '' : ' checked') + '> ' + t[1] + '</label>').join('');
     $('zonToggles').querySelectorAll('input').forEach((cb) => cb.addEventListener('change', () => { const t = TOGGLES.find((x) => x[0] === cb.dataset.t); t[2].forEach((l) => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', cb.checked ? 'visible' : 'none')); }));
@@ -712,7 +714,7 @@ const ZonUI = (() => {
         if (!r.ok) throw new Error('envio de ' + files[i].name + ' falhou: ' + ((await r.json().catch(() => ({}))).erro || 'HTTP ' + r.status));
       }
       st.textContent = 'Convertendo e mesclando (DXF grandes podem levar 1–2 min)…';
-      const r = await fetch('/api/atualizar-base?preferir=' + $('zonUpdPrefer').value, { method: 'POST' }); const j = await r.json().catch(() => ({}));
+      const r = await fetch('/api/atualizar-base?preferir=' + $('zonUpdPrefer').value + ($('zonUpdReplace') && $('zonUpdReplace').checked ? '&substituir=1' : ''), { method: 'POST' }); const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.erro || 'HTTP ' + r.status);
       st.textContent = 'Recalculando conflitos…'; await reloadFromServer(true);
       renderUpdReport(j.relatorio || {}, antes, snap(S.sum)); refreshUploads(); st.textContent = ''; toast('Base atualizada e conflitos recalculados', 'success');

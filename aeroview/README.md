@@ -118,3 +118,22 @@ Fluxo em 3 etapas, integrado ao mapa e ao cadastro do ZONEAMENTO_UFAM:
 Dados em `dados/pedidos.json` (backup `pedidos.bak.json`); também há cópia no navegador. Em ⚙ há exportar/importar JSON, logo e setor do cabeçalho dos documentos, e um pedido de exemplo.
 Os endpoints `GET/PUT /api/pedidos` não têm autenticação: só exponha o servidor na rede local de forma consciente.
 Testes: `node tests/pedidos.test.js`.
+
+## Vetores atuais (shapefiles) — dezembro/2026
+
+A base de vetores foi substituída pela versão em shapefile (`dados/vetores/`). Edificações, tubulações e demais vetores antigos foram removidos; **as árvores foram mantidas**.
+
+| Arquivo | O que é | Como entra no ZONEAMENTO_UFAM |
+|---|---|---|
+| `POSTES.shp` (62 pontos) | postes do linhão de energia | pontos (tipo `poste`) + linha "Linhão de energia (poste a poste)" (rede aérea) |
+| `POSTES_3_ATRASXILOTECA.shp` (12) | postes do ramal atrás da Xiloteca | idem, como ramal |
+| `BUFFER_1/2.shp`, `BUFFER_ATRAS_XILOTECA.shp` | faixa de segurança (4 m de cada lado) | polígonos (tipo `faixa_rede`), exibição |
+| `REDE_ELETRICA_IMPLANTACAO.shp` | projeto de implantação da rede (CAD convertido) | só as camadas `5-ALIMENTADOR_PRIM*` (média tensão), `7-ALIMENTADOR_SECUND*` e `RAMAL` (baixa tensão); topografia, edificações, canteiros etc. são ignorados |
+
+`POSTES_1` e `POSTES_2` são fatias de `POSTES` e não são lidos. O `REDE_ELETRICA_IMPLANTACAO.shp` em `dados/vetores/` é uma versão enxuta (só as camadas de rede, 908 feições) do arquivo original de 39 MB.
+
+Atualizar pela interface: ZONEAMENTO_UFAM → Cadastro → *Atualizar base*, enviar `.shp` + `.dbf` + `.shx` + `.prj` (+ `.cpg`) e marcar **Substituir os vetores anteriores** (mantém árvores e o que foi cadastrado na interface). Pela linha de comando:
+`python scripts/importar_vetores.py dados/vetores --saida dados/zoneamento.json --substituir`
+
+Observações: a ordem dos postes é inferida pela proximidade quando a numeração do arquivo não segue o terreno (59–62 ficam antes do 1); a rede do projeto de implantação é tratada como **aérea**; o shapefile não traz edificações nem rede sanitária, então esses indicadores ficam em zero até serem enviados.
+Testes: `python tests/shapes.test.py`.
